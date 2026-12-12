@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bracket, seedOrder, isPlayoffType, seriesName } from '../src/playoffs.js';
+import { bracket, seedOrder, isPlayoffType, seriesName, rrPairs, roundRobin } from '../src/playoffs.js';
 
 // a finished match in a series: which side won
 const won = (match_type, match_number, side) => ({ match_type, match_number, status: 'completed', red_score: side === 'red' ? 10 : side === 'tie' ? 5 : 0, blue_score: side === 'blue' ? 10 : side === 'tie' ? 5 : 0 });
@@ -54,4 +54,32 @@ test('champion, names and type check', () => {
   assert.equal(seriesName('quarterfinal_3'), 'Quarterfinal 3');
   assert.equal(seriesName('final'), 'Final');
   assert.ok(isPlayoffType('semifinal_2') && isPlayoffType('final') && !isPlayoffType('qualification') && !isPlayoffType('playoff'));
+});
+
+test('round robin: every alliance plays every other once, better seed red', () => {
+  for (const n of [2, 3, 4, 5, 8]) {
+    const pairs = rrPairs(n);
+    assert.equal(pairs.length, (n * (n - 1)) / 2);
+    assert.equal(new Set(pairs.map((p) => p.join())).size, pairs.length);
+    assert.ok(pairs.every(([r, b]) => r < b));
+  }
+  assert.ok(isPlayoffType('round_robin'));
+});
+
+test('round robin standings: wins, then ties, then seed; top 2 play the final', () => {
+  // 4 alliances, games in rrPairs order: 1v4, 2v3, 1v3, 2v4, 1v2, 3v4
+  const g = (n, side) => won('round_robin', n, side);
+  let rr = roundRobin(4, 1, [g(1, 'blue'), g(2, 'red'), g(3, 'tie')]);
+  assert.equal(rr.rrDone, false);
+  assert.equal(rr.rounds[0][0].next, null); // final waits for the round robin
+  rr = roundRobin(4, 1, [g(1, 'blue'), g(2, 'red'), g(3, 'tie'), g(4, 'red'), g(5, 'blue'), g(6, 'blue')]);
+  // 1: L T L = 0-2-1, 2: W W W = 3-0-0, 3: L T L = 0-2-1, 4: W L W = 2-1-0
+  assert.deepEqual(rr.standings.map((r) => [r.alliance, r.wins, r.losses, r.ties]), [[2, 3, 0, 0], [4, 2, 1, 0], [1, 0, 2, 1], [3, 0, 2, 1]]);
+  assert.deepEqual([rr.rounds[0][0].red, rr.rounds[0][0].blue], [2, 4]);
+  assert.deepEqual(rr.rounds[0][0].next, { game: 1 });
+  rr = roundRobin(4, 1, [g(1, 'blue'), g(2, 'red'), g(3, 'tie'), g(4, 'red'), g(5, 'blue'), g(6, 'blue'), won('final', 1, 'blue')]);
+  assert.equal(rr.champion, 4);
+  const noFinal = roundRobin(4, 1, [g(1, 'blue'), g(2, 'red'), g(3, 'tie'), g(4, 'red'), g(5, 'blue'), g(6, 'blue')], false);
+  assert.equal(noFinal.champion, 2);
+  assert.deepEqual(noFinal.rounds, []);
 });

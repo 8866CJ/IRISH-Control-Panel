@@ -616,3 +616,16 @@ header {
 .br-row.lost { opacity: 0.4; }
 .br-champ.set { outline: 0.3cqw solid #dcaa33; animation: asPop 0.6s cubic-bezier(.2,1.6,.4,1) both; }
 .br-champ .br-row.won .br-seed { background: #dcaa33; color: #1d1d1d; }
+
+/* Round robin playoffs */
+.br-rr-games { justify-content: flex-start; }
+.br-rr-games .br-row, .br-col .br-row.br-game { height: 2.2cqw; font-size: 1.2cqw; }
+.br-gnum { width: 2.4cqw; text-align: center; color: #6b5a2e; font-weight: 700; }
+.br-game .br-seed { width: 2.2cqw; }
+.br-red { background: #c0392b; }
+.br-blue { background: #2471a3; }
+.br-gold { background: #dcaa33; color: #1d1d1d; }
+.br-seed.lost { opacity: 0.35; }
+.br-vs { flex: 1; text-align: center; }
+.br-wl { width: 5cqw; text-align: center; font-weight: 800; }
+.br-col .br-champ { margin-top: 1.5cqw; }

@@ -712,6 +712,7 @@
                 const state = s.winner === a ? 'won' : s.winner != null ? 'lost' : '';
                 return `<div class="br-row ${color} ${state}"><span class="br-seed">${a}</span><span class="br-teams">${teams(a)}</span><span class="br-wins">${s.bye ? '' : s[color + 'Wins']}</span></div>`;
             };
+            if (v.format === 'round_robin') return renderRoundRobin(v, teams, row);
             const cols = v.rounds.map((round) => `<div class="br-col">${round.map((s) =>
                 `<div class="br-series ${s.bye ? 'bye' : ''}"><div class="br-name">${s.name}</div>${row(s, 'red')}${row(s, 'blue')}</div>`).join('')}</div>`);
             cols.push(`<div class="br-col"><div class="br-champ ${v.champion ? 'set' : ''}"><div class="br-name">Champions</div>${v.champion
@@ -719,6 +720,28 @@
                 : '<div class="br-row tbd"><span class="br-seed"></span><span class="br-teams"></span><span class="br-wins"></span></div>'}</div></div>`);
             document.getElementById('br-rounds').innerHTML = cols.join('');
             document.getElementById('br-format').textContent = v.winsNeeded === 1 ? 'Single match series' : 'Best of 3 series';
+            document.querySelector('#bracket-screen .br-title').textContent = 'Playoff Bracket';
+        }
+
+        // Round robin: standings, then the games (two columns), then the final and the champion
+        function renderRoundRobin(v, teams, row) {
+            const champ = `<div class="br-champ ${v.champion ? 'set' : ''}"><div class="br-name">Champions</div>${v.champion
+                ? `<div class="br-row won"><span class="br-seed">${v.champion}</span><span class="br-teams">${teams(v.champion)}</span><span class="br-wins">🏆</span></div>`
+                : '<div class="br-row tbd"><span class="br-seed"></span><span class="br-teams"></span><span class="br-wins"></span></div>'}</div>`;
+            const standings = `<div class="br-series"><div class="br-name">Standings · W-L-T</div>${v.standings.map((r) =>
+                `<div class="br-row ${v.champion === r.alliance ? 'won' : ''}"><span class="br-seed br-gold">${r.alliance}</span><span class="br-teams">${teams(r.alliance)}</span><span class="br-wl">${r.wins}-${r.losses}-${r.ties}</span></div>`).join('')}</div>`;
+            const game = (g) => `<div class="br-row br-game"><span class="br-gnum">${g.number}</span>`
+                + `<span class="br-seed br-red ${g.done && g.winner !== g.red ? 'lost' : ''}">${g.red}</span><span class="br-vs">${g.done ? `${g.red_score} - ${g.blue_score}` : 'vs'}</span>`
+                + `<span class="br-seed br-blue ${g.done && g.winner !== g.blue ? 'lost' : ''}">${g.blue}</span></div>`;
+            const half = Math.ceil(v.games.length / 2);
+            const gameCol = (list) => `<div class="br-col br-rr-games"><div class="br-series"><div class="br-name">Round Robin Matches</div>${list.map(game).join('')}</div></div>`;
+            const cols = [`<div class="br-col">${standings}</div>`, gameCol(v.games.slice(0, half))];
+            if (v.games.length > half) cols.push(gameCol(v.games.slice(half)));
+            const fin = v.final ? v.rounds[0].map((s) => `<div class="br-series"><div class="br-name">${s.name}</div>${row(s, 'red')}${row(s, 'blue')}</div>`).join('') : '';
+            cols.push(`<div class="br-col">${fin}${champ}</div>`);
+            document.getElementById('br-rounds').innerHTML = cols.join('');
+            document.getElementById('br-format').textContent = 'Round robin' + (v.final ? `, then ${v.winsNeeded === 1 ? 'a single match' : 'a best of 3'} final` : '');
+            document.querySelector('#bracket-screen .br-title').textContent = 'Playoffs';
         }
 
         socket.on('show_bracket', (v) => { renderBracket(v); showScreen('bracket'); });

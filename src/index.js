@@ -5,7 +5,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import * as game from './game.js';
 import { selection } from './alliance.js';
-import { bracket, isPlayoffType, FINISHED } from './playoffs.js';
+import { bracket, roundRobin, isPlayoffType, FINISHED, RR } from './playoffs.js';
 
 export default {
   // Only /api/*, /ws and /demo/* reach this (see assets.run_worker_first in wrangler.jsonc).
@@ -176,7 +176,14 @@ export class Field extends DurableObject {
     const p = await this.ctx.storage.get('playoffs');
     if (!p) return null;
     const rows = (await this.all(`${MATCH_SELECT} ORDER BY m.id`)).filter((r) => isPlayoffType(r.match_type));
-    return { ...bracket(p.alliances.length, p.winsNeeded, rows), alliances: p.alliances, winsNeeded: p.winsNeeded };
+    return { ...this.playoffShape(p, rows), alliances: p.alliances, winsNeeded: p.winsNeeded };
+  }
+
+  /** Bracket or round robin, from the saved playoff settings and the playoff match rows. */
+  playoffShape(p, rows) {
+    return p.format === RR
+      ? roundRobin(p.alliances.length, p.winsNeeded, rows, p.final !== false)
+      : bracket(p.alliances.length, p.winsNeeded, rows);
   }
 
   /**
@@ -188,7 +195,13 @@ export class Field extends DurableObject {
     const p = await this.ctx.storage.get('playoffs');
     if (!p) return;
     const rows = (await this.all(`${MATCH_SELECT} ORDER BY m.id`)).filter((r) => isPlayoffType(r.match_type));
-    const b = bracket(p.alliances.length, p.winsNeeded, rows);
+    const b = this.playoffShape(p, rows);
+    // Round robin: every game exists from the start (one per pair of alliances).
+    for (const g of (b.games || []).filter((x) => !x.exists)) {
+      const ids = [];
+      for (const t of [...p.alliances[g.red - 1], ...p.alliances[g.blue - 1]]) ids.push(await this.teamId(t));
+      await this.run('INSERT INTO match (match_number, match_type, red_team1_id, red_team2_id, blue_team1_id, blue_team2_id) VALUES (?, ?, ?, ?, ?, ?)', g.number, RR, ...ids);
+    }
     for (const s of b.rounds.flat()) {
       const open = rows.filter((r) => r.match_type === s.id && !FINISHED.includes(r.status));
       const playing = s.red != null && s.blue != null && s.winner == null && !s.bye;
@@ -909,7 +922,10 @@ const HANDLERS = {
     const av = await this.allianceView();
     if (!av || !av.done) return fail('Finish alliance selection first.');
     const winsNeeded = toInt(data.wins_needed) === 1 ? 1 : 2;
-    await this.ctx.storage.put('playoffs', { alliances: av.alliances, winsNeeded });
+    // format: 'bracket' (single elimination), 'round_robin' (+ final for the top 2) or 'round_robin_only'
+    const format = String(data.format || 'bracket').startsWith(RR) ? RR : 'bracket';
+    if (format === RR && av.alliances.length < 2) return fail('Round robin needs at least 2 alliances.');
+    await this.ctx.storage.put('playoffs', { alliances: av.alliances, winsNeeded, format, final: data.format !== 'round_robin_only' });
     await this.reconcilePlayoffs();
     this.broadcast('playoffs', await this.playoffView());
   },

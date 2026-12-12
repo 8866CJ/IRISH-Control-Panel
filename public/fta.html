@@ -186,6 +186,12 @@
         <div class="match-history-section playoffs-section">
             <h2>Playoffs</h2>
             <div class="as-setup">
+                <label for="po-type">Format:</label>
+                <select id="po-type">
+                    <option value="bracket">Bracket (single elimination)</option>
+                    <option value="round_robin">Round robin, then top 2 final</option>
+                    <option value="round_robin_only">Round robin only</option>
+                </select>
                 <label for="po-format">Series:</label>
                 <select id="po-format">
                     <option value="2">Best of 3</option>
@@ -781,7 +787,19 @@
                 const wins = s.bye ? '' : `<b>${s[color + 'Wins']}</b>`;
                 return `<span class="po-side ${color} ${s.winner === a ? 'won' : ''}">A${a} <small>${allianceTeams(a)}</small> ${wins}</span>`;
             };
-            el.innerHTML = (v.champion ? `<div class="po-champ">🏆 Champions: Alliance ${v.champion} (${allianceTeams(v.champion)})</div>` : '')
+            const champ = v.champion ? `<div class="po-champ">🏆 Champions: Alliance ${v.champion} (${allianceTeams(v.champion)})</div>` : '';
+            if (v.format === 'round_robin') {
+                // Standings, then every game, then the final once the round robin is done
+                const table = `<div class="po-series po-standings"><div class="po-name">Standings (wins, then ties, then seed)</div>${v.standings.map((r, i) =>
+                    `<div class="po-side">${i + 1}. A${r.alliance} <small>${allianceTeams(r.alliance)}</small> <b>${r.wins}-${r.losses}-${r.ties}</b></div>`).join('')}</div>`;
+                const games = `<div class="po-series po-rr-games"><div class="po-name">Round Robin Matches</div>${v.games.map((g) =>
+                    `<div class="po-side"><span>M${g.number}</span> <span class="red ${g.done && g.winner === g.red ? 'won' : ''}">A${g.red}</span> vs <span class="blue ${g.done && g.winner === g.blue ? 'won' : ''}">A${g.blue}</span> <b>${g.done ? `${g.red_score}-${g.blue_score}` : ''}</b></div>`).join('')}</div>`;
+                const fin = v.final ? v.rounds.map((round) => `<div class="po-round">${round.map((s) =>
+                    `<div class="po-series"><div class="po-name">${s.name}${v.rrDone ? '' : ' (top 2 after round robin)'}</div>${side(s, 'red')}${side(s, 'blue')}</div>`).join('')}</div>`).join('') : '';
+                el.innerHTML = champ + table + games + fin;
+                return;
+            }
+            el.innerHTML = champ
                 + v.rounds.map((round) => `<div class="po-round">${round.map((s) =>
                     `<div class="po-series"><div class="po-name">${s.name}</div>${side(s, 'red')}${side(s, 'blue')}</div>`).join('')}</div>`).join('');
         }
@@ -789,7 +807,7 @@
         socket.on('playoffs', (v) => { playoffView = v; renderPlayoffs(); loadMatchesList(); });
         socket.on('playoffs_error', (d) => showToast(d.message, 'error', 5000));
         document.getElementById('po-generate-btn').addEventListener('click', () =>
-            socket.emit('fta_generate_playoffs', { wins_needed: document.getElementById('po-format').value }));
+            socket.emit('fta_generate_playoffs', { wins_needed: document.getElementById('po-format').value, format: document.getElementById('po-type').value }));
         document.getElementById('po-show-btn').addEventListener('click', () => socket.emit('fta_show_bracket'));
         document.getElementById('po-reset-btn').addEventListener('click', () =>
             showConfirm('Reset playoffs? Every playoff match and its scores is deleted.', () => socket.emit('fta_reset_playoffs')));
