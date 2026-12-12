@@ -37,6 +37,7 @@ const MATCH_SELECT = `SELECT m.*,
 
 const json = (data, status = 200) => Response.json(data, { status });
 const now = () => new Date().toISOString();
+const cleanRef = (v) => String(v ?? '').trim().slice(0, 40) || null; // who tapped it, shown in event logs
 const toInt = (v) => (/^\d+$/.test(String(v ?? '').trim()) ? Number(String(v).trim()) : null);
 
 export class Field extends DurableObject {
@@ -200,7 +201,7 @@ export class Field extends DurableObject {
   async botTick(m) {
     const elapsed = game.MATCH_LENGTH - m.match_time_remaining;
     const [period] = game.matchState(elapsed);
-    const tap = (d) => HANDLERS.score_event.call(this, { match_id: m.id, ...d }, null);
+    const tap = (d) => HANDLERS.score_event.call(this, { match_id: m.id, ref: 'Demo bot', ...d }, null);
     const roll = (p) => Math.random() < p;
     for (const side of ['red', 'blue']) {
       const n = period === 'AUTO' ? (roll(0.5) ? 1 : 0) : Math.floor(Math.random() * 3);
@@ -275,7 +276,7 @@ export class Field extends DurableObject {
     }
 
     if ((m = path.match(/^\/api\/match_events\/(\d+)$/)) && method === 'GET') {
-      return json(await this.all('SELECT id, match_id, event_type, alliance, points, timestamp, details FROM match_event WHERE match_id = ? ORDER BY timestamp, id', Number(m[1])));
+      return json(await this.all('SELECT id, match_id, event_type, alliance, points, timestamp, details, ref FROM match_event WHERE match_id = ? ORDER BY timestamp, id', Number(m[1])));
     }
 
     if (path === '/api/rankings' && method === 'GET') {
@@ -370,8 +371,8 @@ export class Field extends DurableObject {
     if (path === '/api/admin/events' && method === 'GET') {
       const matchId = toInt(url.searchParams.get('match_id'));
       const rows = matchId
-        ? await this.all('SELECT id, match_id, alliance, event_type, points, timestamp FROM match_event WHERE match_id = ? ORDER BY timestamp DESC, id DESC', matchId)
-        : await this.all('SELECT id, match_id, alliance, event_type, points, timestamp FROM match_event ORDER BY timestamp DESC, id DESC');
+        ? await this.all('SELECT id, match_id, alliance, event_type, points, timestamp, ref FROM match_event WHERE match_id = ? ORDER BY timestamp DESC, id DESC', matchId)
+        : await this.all('SELECT id, match_id, alliance, event_type, points, timestamp, ref FROM match_event ORDER BY timestamp DESC, id DESC');
       return json(rows);
     }
 
@@ -496,9 +497,40 @@ const HANDLERS = {
     else if (game.COUNT_TYPES.includes(type) && (alliance === 'red' || alliance === 'blue')) points = game.POINTS[type] ?? game.FOUL_POINTS[type];
     else return;
 
-    const { meta } = await this.run('INSERT INTO match_event (match_id, event_type, alliance, points, details) VALUES (?, ?, ?, ?, ?)', m.id, type, alliance, points, details);
+    const { meta } = await this.run('INSERT INTO match_event (match_id, event_type, alliance, points, details, ref) VALUES (?, ?, ?, ?, ?, ?)', m.id, type, alliance, points, details, cleanRef(data.ref));
     await this.recount(m.id);
-    this.send(ws, 'event_recorded', { event_id: meta.last_row_id }); // sender only, powers its Undo button
+    if (ws) this.send(ws, 'event_recorded', { event_id: meta.last_row_id }); // sender only, powers its Undo button
+    this.broadcast('score_updated', this.matchDict(await this.getMatch(m.id)));
+  },
+
+  /**
+   * Head ref panel: set LEAVE / PARK / MINOR FOUL / MAJOR FOUL for one alliance, or CONNECTION,
+   * to an exact count. Adds events (tagged with the head ref) or removes the newest ones of
+   * that type until the log matches, so the score still comes from the event log.
+   */
+  async head_ref_set(data) {
+    const m = await this.getMatch(toInt(data.match_id));
+    if (!m) return;
+    const type = data.event_type;
+    const target = game.headRefCount(type, data.count);
+    if (target == null) return;
+    const alliance = type === 'connection' ? null : data.alliance;
+    if (type !== 'connection' && alliance !== 'red' && alliance !== 'blue') return;
+    const where = `match_id = ? AND event_type = ? AND ${alliance ? 'alliance = ?' : 'alliance IS NULL'}`;
+    const args = alliance ? [m.id, type, alliance] : [m.id, type];
+    const rows = await this.all(`SELECT id FROM match_event WHERE ${where} ORDER BY timestamp DESC, id DESC`, ...args);
+    const points = type === 'connection' ? 0 : game.POINTS[type] ?? game.FOUL_POINTS[type];
+    const ref = cleanRef(data.ref) || 'Head Ref';
+    const stmts = [];
+    for (let i = rows.length; i < target; i++) {
+      stmts.push(this.q("INSERT INTO match_event (match_id, event_type, alliance, points, details, ref) VALUES (?, ?, ?, ?, 'head ref edit', ?)", m.id, type, alliance, points, ref));
+    }
+    for (const r of rows.slice(0, Math.max(rows.length - target, 0))) stmts.push(this.q('DELETE FROM match_event WHERE id = ?', r.id));
+    if (!stmts.length) return;
+    await this.db.batch(stmts);
+    await this.recount(m.id);
+    // A match that already ended has its RP in the rankings: keep them in step with the edit.
+    if (m.status === 'completed' || m.status === 'finalized') await this.calculateRps(m.id);
     this.broadcast('score_updated', this.matchDict(await this.getMatch(m.id)));
   },
 
@@ -507,6 +539,9 @@ const HANDLERS = {
     if (!ev || ev.match_id !== toInt(data.match_id)) return;
     await this.run('DELETE FROM match_event WHERE id = ?', ev.id);
     await this.recount(ev.match_id);
+    const after = await this.getMatch(ev.match_id);
+    // Same as a head ref edit: an ended match's RP are already in the rankings.
+    if (after.status === 'completed' || after.status === 'finalized') await this.calculateRps(after.id);
     const payload = this.matchDict(await this.getMatch(ev.match_id));
     this.broadcast('event_deleted', payload);
     this.broadcast('score_updated', payload);

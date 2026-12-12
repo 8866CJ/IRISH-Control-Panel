@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchState, creditFuel, score, rankingPoints, MATCH_LENGTH, COUNT_TYPES } from '../src/game.js';
+import { matchState, creditFuel, score, rankingPoints, MATCH_LENGTH, COUNT_TYPES, headRefCount } from '../src/game.js';
 
 test('timing and shift table', () => {
   assert.deepEqual(matchState(0), ['AUTO', 20, 'red']);
@@ -34,4 +34,13 @@ test('score and ranking points', () => {
   assert.deepEqual(rankingPoints(m, 'blue'), [false, false, true, 1]);
   m.blue_score = m.red_score;
   assert.equal(rankingPoints(m, 'blue')[3], 2); // tie + connection
+});
+
+test('head ref counts are clamped per type', () => {
+  assert.equal(headRefCount('park', 5), 2);
+  assert.equal(headRefCount('leave', -1), 0);
+  assert.equal(headRefCount('minor_foul', 3), 3);
+  assert.equal(headRefCount('connection', 4), 1);
+  assert.equal(headRefCount('teleop_fuel', 1), null); // FUEL stays with the scorers
+  assert.equal(headRefCount('park', 'abc'), null);
 });

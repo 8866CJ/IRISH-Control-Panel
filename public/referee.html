@@ -31,6 +31,17 @@
             <button data-role="all">All</button>
         </nav>
 
+        <!-- Ref number + the position tab above tag every tap, so the head ref can see who did what -->
+        <div class="ref-id">
+            <label for="ref-number">Ref #</label>
+            <select id="ref-number">
+                <option value="">Pick</option>
+                <option>1</option><option>2</option><option>3</option><option>4</option>
+                <option>5</option><option>6</option><option>7</option><option>8</option>
+            </select>
+            <span class="ref-tag" id="ref-tag"></span>
+        </div>
+
         <div class="hub-pair">
             <section data-show="red-hub all">
                 <button class="score-btn red-btn fuel-btn" data-hub="red">+1 FUEL
@@ -138,12 +149,31 @@
         let currentMatchId = null;
         let myEvents = [];  // ids of events this phone created, for Undo
 
+        // Who this phone is: ref number (picked) + position (the role tab). Sent with every tap.
+        const ROLE_NAMES = { 'red-hub': 'Red HUB', 'blue-hub': 'Blue HUB', ref: 'Referee', all: 'All' };
+        const refSelect = document.getElementById('ref-number');
+        function refLabel() {
+            const pos = ROLE_NAMES[document.body.dataset.role] || 'All';
+            return refSelect.value ? `Ref ${refSelect.value} · ${pos}` : pos;
+        }
+        function showRefTag() {
+            const tag = document.getElementById('ref-tag');
+            tag.textContent = refSelect.value ? `Taps logged as ${refLabel()}` : 'Pick your ref number';
+            tag.classList.toggle('missing', !refSelect.value);
+        }
+        try { refSelect.value = localStorage.getItem('irish-ref-number') || ''; } catch (e) {}
+        refSelect.addEventListener('change', () => {
+            try { localStorage.setItem('irish-ref-number', refSelect.value); } catch (e) {}
+            showRefTag();
+        });
+
         // Role picker: each phone only shows what it scores (remembered per device)
         function setRole(role) {
             document.body.dataset.role = role;
             document.querySelectorAll('.role-tabs button').forEach(b => b.classList.toggle('active', b.dataset.role === role));
             document.querySelectorAll('[data-show]').forEach(el => { el.hidden = !el.dataset.show.split(' ').includes(role); });
             try { localStorage.setItem('irish-ref-role', role); } catch (e) {}
+            showRefTag();
         }
         document.querySelectorAll('.role-tabs button').forEach(b => b.addEventListener('click', () => setRole(b.dataset.role)));
         let savedRole = null;
@@ -189,8 +219,8 @@
                 if (!currentMatchId) return;
                 if (navigator.vibrate) navigator.vibrate(25);  // tap feedback
                 socket.emit('score_event', btn.dataset.hub
-                    ? { match_id: currentMatchId, event_type: 'fuel', hub_side: btn.dataset.hub }
-                    : { match_id: currentMatchId, event_type: btn.dataset.type, alliance: btn.dataset.alliance });
+                    ? { match_id: currentMatchId, event_type: 'fuel', hub_side: btn.dataset.hub, ref: refLabel() }
+                    : { match_id: currentMatchId, event_type: btn.dataset.type, alliance: btn.dataset.alliance, ref: refLabel() });
             });
         });
 
@@ -270,6 +300,8 @@
                 });
         }
 
+        const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
         const EVENT_NAMES = {
             auto_fuel: 'AUTO FUEL',
             teleop_fuel: 'TELEOP FUEL',
@@ -291,11 +323,12 @@
                 const time = new Date(event.timestamp).toLocaleTimeString();
                 const allianceColor = event.alliance === 'red' ? '#ff3333' : event.alliance === 'blue' ? '#3333ff' : '#aaa';
                 const detail = event.details ? ` (${event.details})` : '';
+                const who = event.ref ? `<span class="log-ref">${escapeHtml(event.ref)}</span>` : '';
                 return `
                     <div class="log-entry" data-event-id="${event.id}">
                         <span class="log-time">${time}</span>
                         <span class="log-alliance" style="color: ${allianceColor}">${event.alliance?.toUpperCase() || 'BOTH'}</span>
-                        <span class="log-type">${EVENT_NAMES[event.event_type] || event.event_type}${detail}</span>
+                        <span class="log-type">${EVENT_NAMES[event.event_type] || event.event_type}${detail}${who}</span>
                         <span class="log-points">+${event.points}pts</span>
                         <button class="delete-event-btn" data-event-id="${event.id}">❌</button>
                     </div>
@@ -316,7 +349,8 @@
             socket.emit('score_event', {
                 match_id: currentMatchId,
                 alliance: document.getElementById('add-event-alliance').value,
-                event_type: document.getElementById('add-event-type').value
+                event_type: document.getElementById('add-event-type').value,
+                ref: refLabel()
             });
         });
 

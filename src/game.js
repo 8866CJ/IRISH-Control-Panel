@@ -30,6 +30,17 @@ export const ROBOTS_PER_ALLIANCE = 2;   // ponytail: assumes no bypassed robots 
 export const WIN_RP = 3;
 export const TIE_RP = 1;
 
+// What the head ref panel can set directly, and the most of each per alliance.
+// LEAVE and PARK are per robot; CONNECTION is one flag for the whole match.
+export const HEAD_REF_MAX = { leave: ROBOTS_PER_ALLIANCE, park: ROBOTS_PER_ALLIANCE, minor_foul: 99, major_foul: 99, connection: 1 };
+
+/** Clamp a head ref count to 0..max for that type (null if the type isn't head-ref editable). */
+export function headRefCount(type, count) {
+  if (!(type in HEAD_REF_MAX)) return null;
+  const n = Math.floor(Number(count));
+  return Number.isFinite(n) ? Math.min(Math.max(n, 0), HEAD_REF_MAX[type]) : null;
+}
+
 export const other = (alliance) => (alliance === 'red' ? 'blue' : 'red');
 
 /** [period name, clock shown on screen, alliance the RED HUB side credits] */

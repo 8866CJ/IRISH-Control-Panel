@@ -24,7 +24,8 @@ Field management system for IRISH 2026 (**BUILT**), Team 8866's off-season event
 
 ### Interfaces
 - **FTA Panel**: Match setup, timer control, field fault management
-- **Referee Panel** (phone-first): pick a role (Red HUB / Blue HUB / Referee / All), big buttons, Undo for your own taps
+- **Referee Panel** (phone-first): pick a role (Red HUB / Blue HUB / Referee / All) and your ref number, big buttons, Undo for your own taps. Every tap is logged with who made it (e.g. "Ref 3 · Red HUB")
+- **Head Ref Panel** (`/headref`): pick the live match or any past one and set LEAVE, PARK, MINOR/MAJOR FOULS and CONNECTION with +/− buttons. Shows a "who did what" tally per ref and the full event log with delete. Edits on a match that already ended update its RP in the rankings
 - **Display Panel**: Real-time scoreboard with pre-match, live, and post-match views
 
 ### Data & Communication
@@ -36,10 +37,10 @@ Field management system for IRISH 2026 (**BUILT**), Team 8866's off-season event
 ## Live site
 
 - Audience display: https://irish.frc8866.org/
-- FTA: https://irish.frc8866.org/fta · Referees/scorers: https://irish.frc8866.org/referee · Admin: https://irish.frc8866.org/admin · Rankings: https://irish.frc8866.org/rankings
+- FTA: https://irish.frc8866.org/fta · Referees/scorers: https://irish.frc8866.org/referee · Head ref: https://irish.frc8866.org/headref · Admin: https://irish.frc8866.org/admin · Rankings: https://irish.frc8866.org/rankings
 - `irishcontrol.pages.dev` only redirects to irish.frc8866.org.
 
-FTA, referee and admin pages ask for the **event PIN** once per device (set it with `npx wrangler secret put EVENT_PIN`; use a long one). Display and rankings are public.
+FTA, referee, head ref and admin pages ask for the **event PIN** once per device (set it with `npx wrangler secret put EVENT_PIN`; use a long one). Display and rankings are public.
 
 ## How it runs (Cloudflare)
 

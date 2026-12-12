@@ -492,7 +492,7 @@ async function loadMatchEvents() {
         const tbody = document.getElementById('events-tbody');
         
         if (events.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="7" class="no-data">No events found</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="no-data">No events found</td></tr>';
             return;
         }
         
@@ -506,11 +506,13 @@ async function loadMatchEvents() {
                 <td><span class="badge badge-${event.alliance === 'red' ? 'red' : 'blue'}">${event.alliance}</span></td>
                 <td>${event.event_type}</td>
                 <td>${event.points}</td>
+                <td></td>
                 <td>${timestamp}</td>
                 <td class="action-buttons">
                     <button class="btn btn-danger btn-sm" onclick="deleteEvent(${event.id})">Delete</button>
                 </td>
             `;
+            row.children[5].textContent = event.ref || '—'; // set as text: it's whatever the ref's phone sent
             tbody.appendChild(row);
         });
     } catch (error) {

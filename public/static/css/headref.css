@@ -1,0 +1,97 @@
+/* Head referee panel - builds on referee.css (topbar, buttons, event log) */
+
+.headref { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+
+.match-pick {
+    max-width: 40%;
+    min-height: 40px;
+    padding: 0 8px;
+    border-radius: 8px;
+    border: 2px solid #444;
+    background: #222;
+    color: #fff;
+    font-size: 14px;
+    font-weight: bold;
+}
+
+.match-status { color: #999; font-size: 13px; text-align: center; }
+.match-status:empty { display: none; }
+
+.hr-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+@media (min-width: 640px) {
+    .hr-grid { grid-template-columns: 1fr 1fr; }
+}
+
+.hr-card {
+    background: #1b1b1b;
+    border-radius: 12px;
+    padding: 10px;
+    border-top: 4px solid #444;
+    margin: 0;
+}
+
+.hr-card.red { border-top-color: #c62828; }
+.hr-card.blue { border-top-color: #1565c0; }
+.hr-card.red .section-title { color: #ff6b6b; }
+.hr-card.blue .section-title { color: #6bb6ff; }
+
+.fuel-line { color: #bbb; font-size: 13px; margin-bottom: 8px; }
+
+/* One row: label, minus, count, plus */
+.stepper {
+    display: grid;
+    grid-template-columns: 1fr 56px 44px 56px;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 0;
+    border-top: 1px solid #2a2a2a;
+}
+
+.stepper span { font-weight: bold; font-size: 15px; }
+.stepper small { display: block; font-weight: normal; color: #999; font-size: 12px; }
+.stepper b { text-align: center; font-size: 24px; font-variant-numeric: tabular-nums; }
+
+.stepper button {
+    min-height: 48px;
+    border: none;
+    border-radius: 10px;
+    background: #333;
+    color: #fff;
+    font-size: 26px;
+    font-weight: bold;
+    touch-action: manipulation;
+}
+
+.stepper button:active { filter: brightness(1.4); }
+.stepper button:disabled { opacity: 0.35; }
+.stepper.foul button[data-step="1"] { background: #f9a825; color: #000; }
+
+.connection-btn { margin-bottom: 12px; background: #333; }
+.connection-btn.on { background: #2e7d32; }
+
+.table-wrap { overflow-x: auto; }
+
+.hr-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    background: #1b1b1b;
+    border-radius: 8px;
+}
+
+.hr-table th, .hr-table td { padding: 8px; text-align: center; border-bottom: 1px solid #2a2a2a; }
+.hr-table th:first-child, .hr-table td:first-child { text-align: left; }
+.hr-table th { color: #999; font-size: 12px; text-transform: uppercase; }
+.hr-table .empty { color: #777; text-align: center; }
+
+.headref .scoring-log { max-height: none; }
+
+/* Fit the log on a phone; armed delete button reads "Delete?" */
+.headref .log-entry { grid-template-columns: 64px 48px 1fr 52px auto; gap: 6px; font-size: 14px; }
+.headref .delete-event-btn[data-armed] { color: #ff6b6b; font-weight: bold; font-size: 13px; }

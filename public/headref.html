@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Head Referee Panel - IRISH</title>
+    <link rel="stylesheet" href="/static/css/referee.css">
+    <link rel="stylesheet" href="/static/css/headref.css">
+    <script src="/static/js/socket-shim.js" data-staff></script>
+</head>
+<body>
+    <div class="referee-panel headref">
+        <div class="topbar">
+            <div class="topbar-row">
+                <select id="match-pick" class="match-pick" aria-label="Match">
+                    <option value="">Live match</option>
+                </select>
+                <span class="timer-display" id="match-timer">–</span>
+                <span class="bonus-indicator" id="period">HEAD REF</span>
+            </div>
+            <div class="topbar-row">
+                <span class="red-score">0</span>
+                <span class="teams" id="teams">Waiting for match…</span>
+                <span class="blue-score">0</span>
+            </div>
+            <div class="match-status" id="match-status"></div>
+        </div>
+
+        <!-- Exact counts per alliance. Each change adds or removes events tagged "Head Ref". -->
+        <div class="hr-grid">
+            <section class="hr-card red" data-alliance="red">
+                <div class="section-title">RED ALLIANCE</div>
+                <div class="fuel-line" data-fuel="red">FUEL · AUTO 0 · TELEOP 0</div>
+                <div class="stepper" data-type="leave"><span>LEAVE <small>+3 each</small></span><button data-step="-1">−</button><b>0</b><button data-step="1">+</button></div>
+                <div class="stepper" data-type="park"><span>PARK <small>+2 each</small></span><button data-step="-1">−</button><b>0</b><button data-step="1">+</button></div>
+                <div class="stepper foul" data-type="minor_foul"><span>MINOR FOUL <small>+2 to Blue</small></span><button data-step="-1">−</button><b>0</b><button data-step="1">+</button></div>
+                <div class="stepper foul" data-type="major_foul"><span>MAJOR FOUL <small>+6 to Blue</small></span><button data-step="-1">−</button><b>0</b><button data-step="1">+</button></div>
+            </section>
+            <section class="hr-card blue" data-alliance="blue">
+                <div class="section-title">BLUE ALLIANCE</div>
+                <div class="fuel-line" data-fuel="blue">FUEL · AUTO 0 · TELEOP 0</div>
+                <div class="stepper" data-type="leave"><span>LEAVE <small>+3 each</small></span><button data-step="-1">−</button><b>0</b><button data-step="1">+</button></div>
+                <div class="stepper" data-type="park"><span>PARK <small>+2 each</small></span><button data-step="-1">−</button><b>0</b><button data-step="1">+</button></div>
+                <div class="stepper foul" data-type="minor_foul"><span>MINOR FOUL <small>+2 to Red</small></span><button data-step="-1">−</button><b>0</b><button data-step="1">+</button></div>
+                <div class="stepper foul" data-type="major_foul"><span>MAJOR FOUL <small>+6 to Red</small></span><button data-step="-1">−</button><b>0</b><button data-step="1">+</button></div>
+            </section>
+        </div>
+
+        <button id="connection-btn" class="score-btn neutral-btn connection-btn">🔗 CONNECTION: NO<br><small>tap to change · RP for both alliances</small></button>
+
+        <section>
+            <div class="section-title">Who did what</div>
+            <div class="table-wrap">
+                <table class="hr-table">
+                    <thead><tr><th>Ref</th><th>FUEL</th><th>LEAVE</th><th>PARK</th><th>FOULS</th><th>CONN.</th></tr></thead>
+                    <tbody id="who-body"><tr><td colspan="6" class="empty">No events yet</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section>
+            <div class="section-title">Event log (newest first)</div>
+            <div id="event-log" class="scoring-log"><p class="no-events">No events yet</p></div>
+        </section>
+    </div>
+
+    <script>
+        const socket = io();
+        const REF = 'Head Ref';
+        const pick = document.getElementById('match-pick');
+        let follow = true;      // "Live match" option: jump to whatever match the FTA starts
+        let match = null;       // match row being edited
+        let events = [];
+
+        const NAMES = { auto_fuel: 'AUTO FUEL', teleop_fuel: 'TELEOP FUEL', leave: 'LEAVE', park: 'PARK', minor_foul: 'MINOR FOUL', major_foul: 'MAJOR FOUL', connection: 'CONNECTION' };
+        const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const teamNum = (t) => (t && typeof t === 'object' ? t.number : t) || '';
+        const formatClock = (t) => `${Math.floor(t / 60)}:${(t % 60).toString().padStart(2, '0')}`;
+
+        // ---------- match picker ----------
+        async function loadMatchList() {
+            const matches = await fetch('/api/matches').then((r) => r.json()).catch(() => []);
+            const keep = pick.value;
+            pick.innerHTML = '<option value="">Live match</option>' + matches.slice().reverse().map((m) =>
+                `<option value="${m.id}">${esc(m.match_type || '')} ${esc(m.match_number)} · ${esc(m.status)}</option>`).join('');
+            pick.value = keep;
+        }
+
+        async function showMatch(id) {
+            if (!id) {
+                const cur = await fetch('/api/current_match').then((r) => r.json()).catch(() => null);
+                id = cur && cur.match_id;
+            }
+            if (!id) { match = null; render(); return; }
+            const matches = await fetch('/api/matches').then((r) => r.json()).catch(() => []);
+            match = matches.find((m) => m.id === Number(id)) || null;
+            render();
+            loadEvents();
+        }
+
+        pick.addEventListener('change', () => {
+            follow = pick.value === '';
+            document.getElementById('match-timer').textContent = '–';
+            showMatch(pick.value);
+        });
+
+        // ---------- drawing ----------
+        function render() {
+            const m = match;
+            document.getElementById('teams').textContent = m
+                ? `M${m.match_number}: ${teamNum(m.red_team1)} ${teamNum(m.red_team2)} vs ${teamNum(m.blue_team1)} ${teamNum(m.blue_team2)}`
+                : 'Waiting for match…';
+            document.getElementById('match-status').textContent = m ? `Editing match ${m.match_number} (${m.status})` : '';
+            document.querySelector('.red-score').textContent = m ? m.red_score : 0;
+            document.querySelector('.blue-score').textContent = m ? m.blue_score : 0;
+            document.querySelectorAll('.hr-card').forEach((card) => {
+                const a = card.dataset.alliance;
+                card.querySelector('[data-fuel]').textContent = `FUEL · AUTO ${m ? m[`${a}_auto_fuel`] : 0} · TELEOP ${m ? m[`${a}_teleop_fuel`] : 0}`;
+                card.querySelectorAll('.stepper').forEach((row) => {
+                    row.querySelector('b').textContent = m ? m[`${a}_${row.dataset.type}`] : 0;
+                    row.querySelectorAll('button').forEach((b) => { b.disabled = !m; });
+                });
+            });
+            const conn = document.getElementById('connection-btn');
+            conn.disabled = !m;
+            conn.classList.toggle('on', Boolean(m && m.connection));
+            conn.innerHTML = `🔗 CONNECTION: ${m && m.connection ? 'YES' : 'NO'}<br><small>tap to change · RP for both alliances</small>`;
+        }
+
+        function loadEvents() {
+            if (!match) return;
+            const id = match.id;
+            fetch(`/api/match_events/${id}`).then((r) => r.json()).then((list) => {
+                if (!match || match.id !== id) return;
+                events = Array.isArray(list) ? list : [];
+                renderWho();
+                renderLog();
+            }).catch((err) => console.error('Failed to load events', err));
+        }
+
+        // Per-ref tally so the head ref can see who scored what
+        function renderWho() {
+            const body = document.getElementById('who-body');
+            if (!events.length) { body.innerHTML = '<tr><td colspan="6" class="empty">No events yet</td></tr>'; return; }
+            const tally = {};
+            for (const e of events) {
+                const who = e.ref || 'Not tagged';
+                const t = tally[who] = tally[who] || { fuel: 0, leave: 0, park: 0, fouls: 0, connection: 0 };
+                if (e.event_type === 'auto_fuel' || e.event_type === 'teleop_fuel') t.fuel++;
+                else if (e.event_type === 'minor_foul' || e.event_type === 'major_foul') t.fouls++;
+                else if (e.event_type in t) t[e.event_type]++;
+            }
+            body.innerHTML = Object.keys(tally).sort().map((who) => {
+                const t = tally[who];
+                return `<tr><td>${esc(who)}</td><td>${t.fuel}</td><td>${t.leave}</td><td>${t.park}</td><td>${t.fouls}</td><td>${t.connection}</td></tr>`;
+            }).join('');
+        }
+
+        function renderLog() {
+            const log = document.getElementById('event-log');
+            if (!events.length) { log.innerHTML = '<p class="no-events">No events yet</p>'; return; }
+            log.innerHTML = events.slice().reverse().map((e) => {
+                const color = e.alliance === 'red' ? '#ff6b6b' : e.alliance === 'blue' ? '#6bb6ff' : '#aaa';
+                const detail = e.details ? ` (${esc(e.details)})` : '';
+                return `<div class="log-entry">
+                    <span class="log-time">${new Date(e.timestamp).toLocaleTimeString()}</span>
+                    <span class="log-alliance" style="color: ${color}">${e.alliance ? e.alliance.toUpperCase() : 'BOTH'}</span>
+                    <span class="log-type">${NAMES[e.event_type] || esc(e.event_type)}${detail}<span class="log-ref">${esc(e.ref || 'Not tagged')}</span></span>
+                    <span class="log-points">+${e.points}pts</span>
+                    <button class="delete-event-btn" data-event-id="${e.id}">❌</button>
+                </div>`;
+            }).join('');
+        }
+
+        // ---------- editing ----------
+        function setCount(alliance, type, count) {
+            if (!match) return;
+            if (navigator.vibrate) navigator.vibrate(25);
+            socket.emit('head_ref_set', { match_id: match.id, alliance, event_type: type, count, ref: REF });
+        }
+
+        document.querySelectorAll('.stepper button').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                if (!match) return;
+                const alliance = btn.closest('.hr-card').dataset.alliance;
+                const type = btn.closest('.stepper').dataset.type;
+                setCount(alliance, type, (match[`${alliance}_${type}`] || 0) + Number(btn.dataset.step));
+            });
+        });
+
+        document.getElementById('connection-btn').addEventListener('click', () => {
+            if (match) setCount(null, 'connection', match.connection ? 0 : 1);
+        });
+
+        // Delete takes two taps (no pop-up): first tap arms the button for 3 seconds
+        document.getElementById('event-log').addEventListener('click', (ev) => {
+            const btn = ev.target.closest('.delete-event-btn');
+            if (!btn || !match) return;
+            if (btn.dataset.armed) {
+                socket.emit('delete_event', { event_id: Number(btn.dataset.eventId), match_id: match.id });
+                return;
+            }
+            btn.dataset.armed = '1';
+            btn.textContent = 'Delete?';
+            setTimeout(() => { delete btn.dataset.armed; btn.textContent = '❌'; }, 3000);
+        });
+
+        // ---------- live updates ----------
+        function onMatchChanged(data) {
+            if (!match || data.match_id !== match.id) return;
+            Object.assign(match, data, {
+                red_team1: match.red_team1, red_team2: match.red_team2, blue_team1: match.blue_team1, blue_team2: match.blue_team2,
+            });
+            render();
+            loadEvents();
+        }
+        socket.on('score_updated', onMatchChanged);
+        socket.on('event_deleted', onMatchChanged);
+
+        socket.on('timer_update', (data) => {
+            if (!match || data.match_id !== match.id) return;
+            document.getElementById('match-timer').textContent = formatClock(data.time_remaining);
+            document.getElementById('period').textContent = data.period;
+        });
+
+        socket.on('match_started', (data) => {
+            loadMatchList();
+            if (follow) showMatch(data.match_id);
+        });
+        ['match_ended', 'match_stopped', 'match_finalized'].forEach((e) => socket.on(e, (data) => {
+            loadMatchList();
+            if (match && data && data.match_id === match.id) showMatch(match.id);
+        }));
+
+        loadMatchList();
+        showMatch('');
+    </script>
+</body>
+</html>
