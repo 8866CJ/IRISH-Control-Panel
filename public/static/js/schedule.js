@@ -92,3 +92,40 @@ export function makeSchedule(teams, perTeam, { tries = 300, rand = Math.random }
   }
   return best.matches;
 }
+
+/**
+ * Read a schedule someone already has, pasted as text or a CSV: one match per line, the
+ * 4 teams in order red, red, blue, blue, with the match number first if you have one.
+ *   "1, 8866, 254, 1678, 118"   "8866 254 1678 118"   "Qual 3,frc8866,frc254,frc1678,frc118"
+ * A * after a team marks it a surrogate in that match (plays, no RP). Times like 9:30 AM
+ * and lines without 4 team numbers (headers) are skipped.
+ * Returns { matches: [{number, red, blue, surrogates}], errors: ["line 4: ..."] }.
+ */
+export function parseSchedule(text) {
+  const matches = [];
+  const errors = [];
+  let next = 1;
+  String(text || '').split(/\r?\n/).forEach((line, i) => {
+    if (/\b(red|blue)\b/i.test(line)) return; // header row like "Match, Red 1, Red 2, Blue 1, Blue 2"
+    const clean = line.replace(/\b\d{1,2}:\d{2}(:\d{2})?\s*([ap]\.?m\.?)?/gi, ' '); // drop times
+    const nums = clean.match(/\d+\*?/g) || [];
+    if (nums.length < 4) return; // blank line or header
+    if (nums.length > 5) {
+      errors.push(`line ${i + 1}: found ${nums.length} numbers. Use the match number (optional) then 4 teams: red, red, blue, blue`);
+      return;
+    }
+    const number = nums.length === 5 ? parseInt(nums.shift(), 10) : next;
+    const teams = nums.map((n) => parseInt(n, 10));
+    if (new Set(teams).size !== 4 || teams.some((t) => !(t > 0))) {
+      errors.push(`line ${i + 1}: needs 4 different team numbers`);
+      return;
+    }
+    if (matches.some((m) => m.number === number)) {
+      errors.push(`line ${i + 1}: match ${number} is listed twice`);
+      return;
+    }
+    matches.push({ number, red: teams.slice(0, 2), blue: teams.slice(2), surrogates: nums.filter((n) => n.endsWith('*')).map((n) => parseInt(n, 10)) });
+    next = number + 1;
+  });
+  return { matches, errors };
+}

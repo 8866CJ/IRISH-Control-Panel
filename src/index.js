@@ -834,23 +834,36 @@ const HANDLERS = {
   async fta_save_schedule(data, ws) {
     const fail = (message) => this.send(ws, 'schedule_error', { message });
     const list = Array.isArray(data.matches) ? data.matches : [];
-    const known = new Set((await this.all('SELECT number FROM team')).map((r) => r.number));
     if (!list.length || list.length > 500) return fail('The schedule is empty or too long.');
     for (const m of list) {
       const all = [...(m.red || []), ...(m.blue || [])].map(toInt);
-      if (all.length !== 4 || new Set(all).size !== 4 || !all.every((t) => known.has(t))) return fail('Every match needs 4 different teams from the team list.');
+      if (all.length !== 4 || new Set(all).size !== 4 || !all.every(Boolean)) return fail('Every match needs 4 different team numbers.');
     }
-    const quals = (await this.all('SELECT id, status, match_type FROM match')).filter((r) => String(r.match_type).toLowerCase() === 'qualification');
-    if (quals.some((r) => r.status !== 'scheduled')) return fail('Qualification matches have already been played. Delete them in Admin before making a new schedule.');
-    const stmts = quals.map((r) => this.q('DELETE FROM match WHERE id = ?', r.id));
+    const imported = Boolean(data.imported);
+    const quals = (await this.all('SELECT id, status, match_type, match_number FROM match')).filter((r) => String(r.match_type).toLowerCase() === 'qualification');
+    const played = quals.filter((r) => r.status !== 'scheduled');
+    // A generated schedule replaces all quals, so it can't start once one was played. An imported
+    // one is the event's real schedule: keep matches already played and skip their numbers.
+    if (!imported && played.length) return fail('Qualification matches have already been played. Delete them in Admin before making a new schedule.');
+    const playedNumbers = new Set(played.map((r) => r.match_number));
+    const toAdd = list.map((m, i) => ({ ...m, number: imported ? toInt(m.number) || i + 1 : i + 1 })).filter((m) => !playedNumbers.has(m.number))
+      .sort((a, b) => a.number - b.number); // Load Next Match goes in this order
+    if (imported) {
+      // Teams in an imported schedule may not be in the team list yet: add them as "Team N".
+      for (const t of new Set(toAdd.flatMap((m) => [...m.red, ...m.blue]).map(toInt))) await this.teamId(t);
+    } else {
+      const known = new Set((await this.all('SELECT number FROM team')).map((r) => r.number));
+      if (!list.every((m) => [...m.red, ...m.blue].every((t) => known.has(toInt(t))))) return fail('Every match needs 4 different teams from the team list.');
+    }
+    const stmts = quals.filter((r) => r.status === 'scheduled').map((r) => this.q('DELETE FROM match WHERE id = ?', r.id));
     const ids = new Map((await this.all('SELECT id, number FROM team')).map((r) => [r.number, r.id]));
-    list.forEach((m, i) => {
+    for (const m of toAdd) {
       const t = [...m.red, ...m.blue].map((x) => ids.get(toInt(x)));
-      const sur = (m.surrogates || []).map(toInt).filter((x) => known.has(x)).join(',') || null;
-      stmts.push(this.q("INSERT INTO match (match_number, match_type, red_team1_id, red_team2_id, blue_team1_id, blue_team2_id, surrogates) VALUES (?, 'qualification', ?, ?, ?, ?, ?)", i + 1, ...t, sur));
-    });
+      const sur = (m.surrogates || []).map(toInt).filter((x) => ids.has(x)).join(',') || null;
+      stmts.push(this.q("INSERT INTO match (match_number, match_type, red_team1_id, red_team2_id, blue_team1_id, blue_team2_id, surrogates) VALUES (?, 'qualification', ?, ?, ?, ?, ?)", m.number, ...t, sur));
+    }
     await this.db.batch(stmts);
-    this.send(ws, 'schedule_saved', { matches: list.length });
+    this.send(ws, 'schedule_saved', { matches: toAdd.length, kept: list.length - toAdd.length });
   },
 
   // ----- playoffs -----

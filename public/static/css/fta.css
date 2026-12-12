@@ -637,3 +637,10 @@ body {
 .po-side.won { font-weight: bold; text-decoration: underline; }
 .po-side.tbd { color: #777; }
 .po-side small { color: #ccc; }
+
+/* Paste / import an existing schedule (phone friendly) */
+.sched-import { margin: 0 0 15px; }
+.sched-import summary { cursor: pointer; font-weight: bold; padding: 10px 0; color: #f5b800; }
+.sched-help { color: #ccc; font-size: 0.9em; line-height: 1.4; margin: 6px 0 10px; }
+.sched-import textarea { width: 100%; box-sizing: border-box; min-height: 160px; padding: 10px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.3); background: rgba(0,0,0,0.3); color: #fff; font: 16px/1.4 monospace; margin-bottom: 10px; }
+.sched-file { cursor: pointer; }

@@ -139,6 +139,15 @@
                 <button id="sched-generate-btn" class="btn btn-primary">Generate Schedule</button>
                 <button id="sched-save-btn" class="btn btn-success" disabled>Save Schedule</button>
             </div>
+            <details class="sched-import" id="sched-import">
+                <summary>Already have a schedule? Paste or import it</summary>
+                <p class="sched-help">One match per line: match number (optional), then 4 teams in order <b>red, red, blue, blue</b>. Commas, spaces or tabs all work, so you can paste straight from a spreadsheet. Put * after a team to mark a surrogate. Teams not in the team list are added for you.</p>
+                <textarea id="sched-text" rows="8" placeholder="1, 8866, 254, 1678, 118&#10;2, 2056, 1323, 4414, 971&#10;3, 8866, 1678, 254, 118"></textarea>
+                <div class="as-setup">
+                    <label class="btn btn-secondary sched-file">Open CSV file<input type="file" id="sched-file" accept=".csv,.txt,text/csv,text/plain" hidden></label>
+                    <button id="sched-check-btn" class="btn btn-primary">Check Pasted Schedule</button>
+                </div>
+            </details>
             <div id="sched-summary" class="sched-summary"></div>
             <div id="sched-preview" class="sched-preview"></div>
         </div>
@@ -789,8 +798,43 @@
     </script>
     <script type="module">
         // Qualification schedule: built here in the browser, then saved by the server.
-        import { makeSchedule } from '/static/js/schedule.js';
+        import { makeSchedule, parseSchedule } from '/static/js/schedule.js';
         let draft = null;
+        let draftImported = false;
+
+        function showDraft(summary) {
+            const tag = (m, t) => (m.surrogates.includes(t) ? `${t}<sup>S</sup>` : t);
+            document.getElementById('sched-summary').textContent = summary;
+            document.getElementById('sched-preview').innerHTML = '<table><tr><th>#</th><th>Red</th><th>Blue</th></tr>'
+                + draft.map((m, i) => `<tr><td>${m.number ?? i + 1}</td><td class="red">${m.red.map((t) => tag(m, t)).join(' ')}</td><td class="blue">${m.blue.map((t) => tag(m, t)).join(' ')}</td></tr>`).join('')
+                + '</table>';
+            document.getElementById('sched-save-btn').disabled = false;
+        }
+
+        // Import: a CSV file just fills the box, then Check reads the box
+        document.getElementById('sched-file').addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            document.getElementById('sched-text').value = await file.text();
+            e.target.value = '';
+            document.getElementById('sched-check-btn').click();
+        });
+
+        document.getElementById('sched-check-btn').addEventListener('click', () => {
+            const { matches, errors } = parseSchedule(document.getElementById('sched-text').value);
+            if (errors.length) {
+                draft = null;
+                document.getElementById('sched-save-btn').disabled = true;
+                document.getElementById('sched-preview').innerHTML = '';
+                document.getElementById('sched-summary').textContent = `Fix these first: ${errors.slice(0, 5).join(' · ')}${errors.length > 5 ? ` (+${errors.length - 5} more)` : ''}`;
+                return;
+            }
+            if (!matches.length) return showToast('No matches found. Each line needs 4 team numbers.', 'error', 5000);
+            draft = matches;
+            draftImported = true;
+            const teams = new Set(matches.flatMap((m) => [...m.red, ...m.blue]));
+            showDraft(`Read ${matches.length} matches with ${teams.size} teams. Check the table, then press Save Schedule.`);
+        });
 
         document.getElementById('sched-generate-btn').addEventListener('click', async () => {
             const perTeam = parseInt(document.getElementById('sched-per-team').value);
@@ -802,26 +846,24 @@
             btn.textContent = 'Generating...';
             await new Promise((r) => setTimeout(r, 30)); // let the button repaint before the heavy loop
             draft = makeSchedule(teams, perTeam);
+            draftImported = false;
             btn.disabled = false;
             btn.textContent = 'Generate Again';
             const surrogates = draft.reduce((n, m) => n + m.surrogates.length, 0);
-            document.getElementById('sched-summary').textContent = `${teams.length} teams x ${perTeam} matches = ${draft.length} matches`
-                + (surrogates ? ` (${surrogates} surrogate slot${surrogates > 1 ? 's' : ''}: played, but no ranking points)` : '') + '. Not saved yet.';
-            const tag = (m, t) => (m.surrogates.includes(t) ? `${t}<sup>S</sup>` : t);
-            document.getElementById('sched-preview').innerHTML = '<table><tr><th>#</th><th>Red</th><th>Blue</th></tr>'
-                + draft.map((m, i) => `<tr><td>${i + 1}</td><td class="red">${m.red.map((t) => tag(m, t)).join(' ')}</td><td class="blue">${m.blue.map((t) => tag(m, t)).join(' ')}</td></tr>`).join('')
-                + '</table>';
-            document.getElementById('sched-save-btn').disabled = false;
+            showDraft(`${teams.length} teams x ${perTeam} matches = ${draft.length} matches`
+                + (surrogates ? ` (${surrogates} surrogate slot${surrogates > 1 ? 's' : ''}: played, but no ranking points)` : '') + '. Not saved yet.');
         });
 
         document.getElementById('sched-save-btn').addEventListener('click', () => {
             if (!draft) return;
-            showConfirm(`Save this ${draft.length}-match schedule? Qualification matches not played yet are replaced.`, () => socket.emit('fta_save_schedule', { matches: draft }));
+            showConfirm(`Save this ${draft.length}-match schedule? Qualification matches not played yet are replaced.`
+                + (draftImported ? ' Matches already played are kept.' : ''), () => socket.emit('fta_save_schedule', { matches: draft, imported: draftImported }));
         });
 
         socket.on('schedule_saved', (d) => {
-            showToast(`Schedule saved: ${d.matches} qualification matches. Use Load Next Match to run them.`, 'success', 5000);
-            document.getElementById('sched-summary').textContent = `Saved: ${d.matches} qualification matches.`;
+            const kept = d.kept ? ` (${d.kept} already played, kept as they were)` : '';
+            showToast(`Schedule saved: ${d.matches} qualification matches${kept}. Use Load Next Match to run them.`, 'success', 5000);
+            document.getElementById('sched-summary').textContent = `Saved: ${d.matches} qualification matches${kept}.`;
             document.getElementById('sched-save-btn').disabled = true;
             loadMatchesList();
         });

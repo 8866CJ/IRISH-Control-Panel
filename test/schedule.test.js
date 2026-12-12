@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeSchedule } from '../public/static/js/schedule.js';
+import { makeSchedule, parseSchedule } from '../public/static/js/schedule.js';
 
 const range = (n) => Array.from({ length: n }, (_, i) => 100 + i);
 
@@ -37,4 +37,27 @@ test('with plenty of teams nobody plays back to back and partners rarely repeat'
 
 test('too few teams is refused', () => {
   assert.throws(() => makeSchedule([1, 2, 3], 2));
+});
+
+test('parseSchedule reads pasted and CSV schedules', () => {
+  const text = 'Match,Time,Red 1,Red 2,Blue 1,Blue 2\n'
+    + '1,9:30 AM,8866,254,1678,118\n'
+    + 'Qual 2\tfrc2056\tfrc1323\tfrc4414\tfrc971\n'
+    + '\n'
+    + '8866 1678 254* 118\n';
+  const { matches, errors } = parseSchedule(text);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(matches, [
+    { number: 1, red: [8866, 254], blue: [1678, 118], surrogates: [] },
+    { number: 2, red: [2056, 1323], blue: [4414, 971], surrogates: [] },
+    { number: 3, red: [8866, 1678], blue: [254, 118], surrogates: [254] }, // no number: follows the last one
+  ]);
+});
+
+test('parseSchedule explains bad lines', () => {
+  const { errors } = parseSchedule('1, 8866, 8866, 1678, 118\n2, 1, 2, 3, 4, 5, 6\n3,1,2,3,4\n3,5,6,7,8');
+  assert.equal(errors.length, 3);
+  assert.match(errors[0], /line 1: needs 4 different/);
+  assert.match(errors[1], /line 2: found 7 numbers/);
+  assert.match(errors[2], /line 4: match 3 is listed twice/);
 });
