@@ -704,8 +704,10 @@ const HANDLERS = {
   // ----- alliance selection (FTA runs it, display shows it) -----
 
   /** Snapshot the current rankings as the seed list and put selection on the display. */
-  async as_start(data) {
+  async as_start(data, ws) {
     const rows = await this.all('SELECT t.number, t.name FROM team t LEFT JOIN team_ranking r ON r.team_id = t.id ORDER BY r.ranking_points IS NULL, r.ranking_points DESC, r.id, t.number');
+    const need = game.ROBOTS_PER_ALLIANCE * 2;
+    if (rows.length < need) return this.send(ws, 'alliance_error', { message: `Need at least ${need} teams to pick alliances, found ${rows.length}. Add teams in Admin or play some matches first.` });
     const count = Math.min(Math.max(toInt(data.count) || 4, 2), 8);
     const timer = Math.min(toInt(data.timer) ?? 120, 600); // seconds a captain gets to pick, 0 = no clock
     await this.ctx.storage.put('alliances', { seeds: rows.map((r) => r.number), names: Object.fromEntries(rows.map((r) => [r.number, r.name])), count, timer, turnAt: Date.now(), log: [], pending: null });

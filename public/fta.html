@@ -672,6 +672,8 @@
             if (v && v.answer) showToast(`${v.answer.team} ${v.answer.accept ? 'accepted' : 'declined'}`, v.answer.accept ? 'success' : 'info');
         });
 
+        socket.on('alliance_error', (d) => showToast(d.message, 'error', 6000));
+
         document.getElementById('as-start-btn').addEventListener('click', () => {
             if (matchInProgress) return showToast('Finish the match first', 'error');
             const go = () => socket.emit('as_start', { count: parseInt(document.getElementById('as-count').value) || 4, timer: document.getElementById('as-timer').value });
