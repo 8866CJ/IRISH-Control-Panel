@@ -40,7 +40,7 @@ Field management system for IRISH 2026 (**BUILT**), Team 8866's off-season event
 - FTA: https://irish.frc8866.org/fta · Referees/scorers: https://irish.frc8866.org/referee · Head ref: https://irish.frc8866.org/headref · Admin: https://irish.frc8866.org/admin · Rankings: https://irish.frc8866.org/rankings
 - `irishcontrol.pages.dev` only redirects to irish.frc8866.org.
 
-FTA, referee, head ref and admin pages ask for the **event PIN** once per device (set it with `npx wrangler secret put EVENT_PIN`; use a long one). Display and rankings are public.
+There is no event PIN: every page, including FTA, referee, head ref and admin, works for anyone who has the URL. Keep the staff links off public screens and socials.
 
 ## How it runs (Cloudflare)
 
@@ -55,13 +55,10 @@ Install once: `npm install`
 
 | Task | Command |
 | --- | --- |
-| Run everything locally (offline backup at the venue) | `npm run dev` then open http://localhost:8787 (PIN comes from `.dev.vars`) |
+| Run everything locally (offline backup at the venue) | `npm run dev` then open http://localhost:8787 |
 | Check the game rules | `npm test` |
 | Deploy to Cloudflare | `npm run deploy` |
 | Deploy the pages.dev redirect | `npm run deploy:pages` |
-| Set / change the event PIN | `npx wrangler secret put EVENT_PIN` |
-
-For local dev create `.dev.vars` containing `EVENT_PIN=something` (it's git-ignored).
 
 ## Technology Stack
 

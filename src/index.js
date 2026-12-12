@@ -47,7 +47,6 @@ export class Field extends DurableObject {
     super(ctx, env);
     this.demo = ctx.id.equals(env.FIELD.idFromName('demo'));
     this.db = this.demo ? env.DEMO_DB : env.DB;
-    this.authFails = { count: 0, since: 0 };
   }
 
   // ---------- helpers ----------
@@ -77,20 +76,6 @@ export class Field extends DurableObject {
   async setScreen(patch) {
     const cur = (await this.ctx.storage.get('screen')) || {};
     await this.ctx.storage.put('screen', { ...cur, ...patch });
-  }
-
-  /** Event PIN check with a crude lockout: 20 wrong tries a minute, then everyone waits. */
-  checkPin(pin) {
-    if (this.demo) return true; // the demo is open to anyone and holds no real data
-    const expected = this.env.EVENT_PIN;
-    if (!expected) return false; // fail closed if the secret was never set
-    const t = Date.now();
-    if (t - this.authFails.since > 60_000) this.authFails = { count: 0, since: t };
-    // ponytail: in-memory lockout, resets if the object restarts; fine for one event
-    if (this.authFails.count >= 20) return false;
-    const ok = String(pin ?? '') === expected;
-    if (!ok) this.authFails.count++;
-    return ok;
   }
 
   async getMatch(id) {
@@ -293,7 +278,6 @@ export class Field extends DurableObject {
       if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected WebSocket', { status: 426 });
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server);
-      server.serializeAttachment({ authed: this.demo });
       return new Response(null, { status: 101, webSocket: client });
     }
     try {
@@ -307,8 +291,7 @@ export class Field extends DurableObject {
   async api(request, url) {
     const method = request.method;
     const path = url.pathname;
-    const isRead = method === 'GET' && !path.startsWith('/api/admin/');
-    if (!isRead && !this.checkPin(request.headers.get('X-Event-PIN'))) return json({ error: 'Event PIN required' }, 401);
+    // No event PIN: every page and API is open to anyone with the URL.
     const body = method === 'POST' || method === 'PUT' ? await request.json().catch(() => ({})) : {};
     let m;
 
@@ -461,16 +444,12 @@ export class Field extends DurableObject {
     const event = msg?.event;
     const data = msg?.data && typeof msg.data === 'object' ? msg.data : {};
 
-    if (event === 'auth') {
-      const ok = this.checkPin(data.pin);
-      ws.serializeAttachment({ authed: ok });
-      return this.send(ws, 'auth_result', { ok });
-    }
+    // The event PIN is gone. A phone still running the old page may send 'auth': say yes so it never prompts.
+    if (event === 'auth') return this.send(ws, 'auth_result', { ok: true });
     if (event === 'sync') return this.sync(ws);
 
     const handler = HANDLERS[event];
     if (!handler) return;
-    if (!ws.deserializeAttachment()?.authed) return this.send(ws, 'auth_error', { event });
     try {
       await handler.call(this, data, ws);
     } catch (err) {
@@ -523,8 +502,30 @@ export class Field extends DurableObject {
       return;
     }
     if (!s.running) return;
+    try {
+      await this.tick(s);
+    } catch (err) {
+      // One failed tick (a D1 hiccup) must not kill the clock: log it and try again next second.
+      // An uncaught error here gives up after a few retries and the match never ends.
+      console.error('clock tick failed', err);
+      const cur = await this.state();
+      if (cur.running && cur.matchId === s.matchId) {
+        cur.nextTick = Date.now() + 1000;
+        await this.setState(cur);
+        await this.ctx.storage.setAlarm(cur.nextTick);
+      }
+    }
+  }
+
+  /** One second of the match clock. */
+  async tick(s) {
     const m = await this.getMatch(s.matchId);
-    if (!m) return this.setState({ ...s, running: false });
+    if (!m) {
+      // The running match was deleted: stop cleanly so phones and the display don't hang.
+      await this.setState({ ...s, running: false, fault: false });
+      this.broadcast('match_stopped', { match_id: s.matchId });
+      return;
+    }
 
     if (!s.fault) {
       m.match_time_remaining = Math.max(m.match_time_remaining - 1, 0);
@@ -533,11 +534,13 @@ export class Field extends DurableObject {
       this.broadcast('timer_update', payload);
 
       if (m.match_time_remaining === 0) {
+        // End the match first, then do the slower RP and playoff work, so a failure there
+        // can't leave the match "running" at 0:00.
         await this.run("UPDATE match SET status = 'completed', end_time = ? WHERE id = ?", now(), m.id);
-        await this.calculateRps(m.id);
-        this.broadcast('match_ended', { match_id: m.id });
         await this.setState({ ...s, running: false, clearEndgame: true });
+        this.broadcast('match_ended', { match_id: m.id });
         await this.ctx.storage.setAlarm(Date.now() + 1000); // clear the endgame banner 1s later
+        try { await this.calculateRps(m.id); } catch (err) { console.error('RP calc failed, finalize again from FTA', err); }
         return;
       }
     }
@@ -549,7 +552,7 @@ export class Field extends DurableObject {
   }
 }
 
-// ---------- socket event handlers (all require the event PIN) ----------
+// ---------- socket event handlers ----------
 
 const HANDLERS = {
   /** One scoring tap. Live FUEL is sent by HUB side and the server works out alliance + AUTO/TELEOP from the clock. */

@@ -39,7 +39,4 @@
   "routes": [{ "pattern": "irish.frc8866.org", "custom_domain": true }],
   "workers_dev": true,
   "observability": { "enabled": true }
-
-  // Secret (not in this file): EVENT_PIN — set with `npx wrangler secret put EVENT_PIN`.
-  // Locally it comes from .dev.vars.
 }
