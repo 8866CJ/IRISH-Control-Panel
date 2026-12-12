@@ -159,7 +159,8 @@ export class Field extends DurableObject {
     const totals = game.rankingTotals(matches);
     for (const id of totals.keys()) stmts.push(this.q('INSERT INTO team_ranking (team_id, ranking_points) VALUES (?, 0) ON CONFLICT(team_id) DO NOTHING', id));
     for (const r of await this.all('SELECT team_id, rp_adjust FROM team_ranking')) totals.has(r.team_id) || totals.set(r.team_id, 0);
-    for (const [id, rp] of totals) stmts.push(this.q('UPDATE team_ranking SET ranking_points = ? + rp_adjust WHERE team_id = ?', rp, id));
+    // Never below 0, even if an admin adjustment would take it there.
+    for (const [id, rp] of totals) stmts.push(this.q('UPDATE team_ranking SET ranking_points = MAX(0, ? + rp_adjust) WHERE team_id = ?', rp, id));
     if (stmts.length) await this.db.batch(stmts);
     await this.updateRankings();
   }
@@ -302,12 +303,27 @@ export class Field extends DurableObject {
    * Queueing messages, API calls and clock ticks keeps each read-then-write in order.
    */
   serial(fn) {
+    this.checkRankingsOnce();
     const run = (this.queue || Promise.resolve()).then(() => fn());
     this.queue = run.catch(() => {});
     return run;
   }
 
+  /**
+   * The first thing after a deploy or restart: rebuild the rankings once, so totals left wrong
+   * by older code (which added and took away RP as changes) get fixed without waiting for a match.
+   */
+  checkRankingsOnce() {
+    if (this.rankingsChecked) return;
+    this.rankingsChecked = true;
+    this.queue = (this.queue || Promise.resolve()).then(() => this.rebuildRankings()).catch((err) => {
+      this.rankingsChecked = false; // try again on the next message
+      console.error('startup rankings rebuild failed', err);
+    });
+  }
+
   async fetch(request) {
+    this.checkRankingsOnce();
     const url = new URL(request.url);
     if (url.pathname === '/ws') {
       if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected WebSocket', { status: 426 });
@@ -478,6 +494,7 @@ export class Field extends DurableObject {
   // ---------- WebSocket ----------
 
   async webSocketMessage(ws, raw) {
+    this.checkRankingsOnce();
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
     const event = msg?.event;
