@@ -739,6 +739,21 @@ const HANDLERS = {
     await this.allianceUpdate({ pending: null, turnAt: Date.now(), log: [...a.log, { team: a.pending, accept: answer.accept }] }, { answer });
   },
 
+  /** FTA override: put a team on an alliance regardless of turn or decline. */
+  async as_force(data, ws) {
+    const a = await this.ctx.storage.get('alliances');
+    if (!a) return;
+    const team = toInt(data.team);
+    const alliance = toInt(data.alliance);
+    const entry = { team, alliance: alliance - 1, force: true };
+    const before = selection(a.seeds, a.count, a.log);
+    const after = selection(a.seeds, a.count, [...a.log, entry]);
+    if (!team || !alliance || JSON.stringify(before.alliances) === JSON.stringify(after.alliances)) {
+      return this.send(ws, 'alliance_error', { message: `Can't put ${team || '?'} on Alliance ${alliance || '?'}: it's full, or the team is already on an alliance with a pick.` });
+    }
+    await this.allianceUpdate({ pending: null, turnAt: Date.now(), log: [...a.log, entry] }, { answer: { team, accept: true, alliance, forced: true } });
+  },
+
   async as_cancel_invite() {
     await this.allianceUpdate({ pending: null });
   },

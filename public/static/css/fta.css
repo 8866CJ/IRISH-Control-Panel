@@ -613,3 +613,5 @@ body {
 .as-alliances { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-bottom: 15px; }
 .as-alliance { padding: 10px; border-radius: 8px; background: rgba(255,255,255,0.06); border: 2px solid transparent; }
 .as-alliance.picking { border-color: #f5b800; }
+.as-force { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px; margin-bottom: 12px; border-radius: 8px; border: 1px dashed rgba(255,255,255,0.3); }
+.as-force select { padding: 8px; border-radius: 6px; background: #222; color: #fff; border: 1px solid #555; font-size: 1em; }

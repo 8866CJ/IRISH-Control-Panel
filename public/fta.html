@@ -151,6 +151,12 @@
                 </div>
                 <div id="as-available" class="as-available"></div>
                 <div id="as-alliances" class="as-alliances"></div>
+                <div class="as-force">
+                    <b>FTA override:</b>
+                    <label>put team <select id="as-force-team"></select></label>
+                    <label>on <select id="as-force-alliance"></select></label>
+                    <button id="as-force-btn" class="btn btn-warning">Force</button>
+                </div>
                 <button id="as-undo-btn" class="btn btn-warning">Undo</button>
                 <button id="as-stop-btn" class="btn btn-danger">Stop Selection</button>
             </div>
@@ -663,6 +669,11 @@
                 const state = v.declined.includes(t) ? 'declined' : v.alliances.some((a) => a.includes(t)) ? 'taken' : '';
                 return `<button class="as-team ${state}" ${ok ? '' : 'disabled'} onclick="socket.emit('as_invite', { team: ${t} })"><small>#${seedOf(t)}</small> ${t}</button>`;
             }).join('');
+            // Override pickers: any team not already on an alliance with a pick, any alliance with room
+            const keep = (id, html) => { const el = document.getElementById(id); const old = el.value; el.innerHTML = html; if ([...el.options].some((o) => o.value === old)) el.value = old; };
+            keep('as-force-team', v.seeds.filter((t) => !v.alliances.some((a) => a.length > 1 && a.includes(t)))
+                .map((t) => `<option value="${t}">#${seedOf(t)} ${teamLabel(t)}</option>`).join(''));
+            keep('as-force-alliance', v.alliances.map((a, i) => (a.length < 2 ? `<option value="${i + 1}">Alliance ${i + 1}</option>` : '')).join(''));
             document.getElementById('as-alliances').innerHTML = v.alliances.map((a, i) =>
                 `<div class="as-alliance ${i === v.picker ? 'picking' : ''}"><b>A${i + 1}</b> ${a.join(' · ')}</div>`).join('');
         }
@@ -671,7 +682,7 @@
             if (!v && allianceView) showToast('Alliance selection stopped', 'info');
             allianceView = v;
             renderAlliances();
-            if (v && v.answer) showToast(`${v.answer.team} ${v.answer.accept ? 'accepted' : 'declined'}`, v.answer.accept ? 'success' : 'info');
+            if (v && v.answer) showToast(v.answer.forced ? `${v.answer.team} placed on Alliance ${v.answer.alliance}` : `${v.answer.team} ${v.answer.accept ? 'accepted' : 'declined'}`, v.answer.accept ? 'success' : 'info');
         });
 
         socket.on('alliance_error', (d) => showToast(d.message, 'error', 6000));
@@ -688,6 +699,12 @@
         document.getElementById('as-decline-btn').addEventListener('click', () => socket.emit('as_respond', { accept: false }));
         document.getElementById('as-cancel-btn').addEventListener('click', () => socket.emit('as_cancel_invite'));
         document.getElementById('as-undo-btn').addEventListener('click', () => socket.emit('as_undo'));
+        document.getElementById('as-force-btn').addEventListener('click', () => {
+            const team = document.getElementById('as-force-team').value;
+            const alliance = document.getElementById('as-force-alliance').value;
+            if (!team || !alliance) return showToast('Pick a team and an alliance with room', 'error');
+            showConfirm(`Force ${team} onto Alliance ${alliance}? This skips the invite.`, () => socket.emit('as_force', { team, alliance }));
+        });
         document.getElementById('as-stop-btn').addEventListener('click', () =>
             showConfirm('Stop alliance selection? Picks so far are cleared and the display goes back to the match screen.', () => socket.emit('as_stop')));
 

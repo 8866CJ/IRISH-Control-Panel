@@ -667,7 +667,8 @@
                 asSpot(`Alliance ${v.picker + 1} invites`, v.pending, asName(v, v.pending), '', 'inviting');
                 if (!asPrev || asPrev.pending !== v.pending) play('audio-shift');
             } else if (v.answer) {
-                asSpot(`Alliance ${v.answer.alliance} invites`, v.answer.team, asName(v, v.answer.team), v.answer.accept ? 'Accepts!' : 'Respectfully declines', v.answer.accept ? 'accepted' : 'declined');
+                if (v.answer.forced) asSpot(`Alliance ${v.answer.alliance}`, v.answer.team, asName(v, v.answer.team), 'Placed by FTA', 'accepted');
+                else asSpot(`Alliance ${v.answer.alliance} invites`, v.answer.team, asName(v, v.answer.team), v.answer.accept ? 'Accepts!' : 'Respectfully declines', v.answer.accept ? 'accepted' : 'declined');
                 if (v.answer.accept) play('audio-match-result');
                 asResultTimer = setTimeout(() => asSpotTurn(v), 3000);
             } else {
