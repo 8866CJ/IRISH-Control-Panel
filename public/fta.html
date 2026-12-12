@@ -130,6 +130,30 @@
                 </div>
             </div>
         </div>
+        <div class="match-history-section alliance-section">
+            <h2>Alliance Selection</h2>
+            <div class="as-setup">
+                <label for="as-count">Alliances:</label>
+                <input type="number" id="as-count" min="2" max="8" value="4">
+                <label for="as-timer">Pick timer (s, 0 = off):</label>
+                <input type="number" id="as-timer" min="0" max="600" value="120">
+                <button id="as-start-btn" class="btn btn-primary">Start Alliance Selection</button>
+                <button id="as-show-btn" class="btn btn-secondary">Show on Display</button>
+                <button id="as-hide-btn" class="btn btn-secondary">Back to Match Screen</button>
+            </div>
+            <div id="as-panel" style="display: none;">
+                <div id="as-status" class="as-status"></div>
+                <div id="as-invite" class="as-invite" style="display: none;">
+                    <span id="as-invite-text"></span>
+                    <button id="as-accept-btn" class="btn btn-success">Accepts</button>
+                    <button id="as-decline-btn" class="btn btn-danger">Declines</button>
+                    <button id="as-cancel-btn" class="btn btn-secondary">Cancel</button>
+                </div>
+                <div id="as-available" class="as-available"></div>
+                <div id="as-alliances" class="as-alliances"></div>
+                <button id="as-undo-btn" class="btn btn-warning">Undo</button>
+            </div>
+        </div>
     </div>
 
     <script>
@@ -617,6 +641,49 @@
                 console.log('Matches list loaded, form remains empty');
             })
             .catch(err => console.error('Failed to load matches:', err));
+
+        // ----- Alliance selection -----
+        let allianceView = null;
+        const teamLabel = (t) => `${t}${allianceView.names[t] && allianceView.names[t] !== 'Team ' + t ? ' · ' + allianceView.names[t] : ''}`;
+        const seedOf = (t) => allianceView.seeds.indexOf(t) + 1;
+
+        function renderAlliances() {
+            const v = allianceView;
+            document.getElementById('as-panel').style.display = v ? 'block' : 'none';
+            if (!v) return;
+            const status = document.getElementById('as-status');
+            status.textContent = v.done
+                ? `Selection complete: ${v.alliances.length} alliances`
+                : `Round ${v.round}: Alliance ${v.picker + 1} captain (${v.alliances[v.picker][0]}) is picking`;
+            document.getElementById('as-invite').style.display = v.pending ? 'flex' : 'none';
+            if (v.pending) document.getElementById('as-invite-text').textContent = `Alliance ${v.picker + 1} invites ${teamLabel(v.pending)}`;
+            document.getElementById('as-available').innerHTML = v.done ? '' : v.seeds.map((t) => {
+                const ok = v.available.includes(t) && !v.pending;
+                const state = v.declined.includes(t) ? 'declined' : v.alliances.some((a) => a.includes(t)) ? 'taken' : '';
+                return `<button class="as-team ${state}" ${ok ? '' : 'disabled'} onclick="socket.emit('as_invite', { team: ${t} })"><small>#${seedOf(t)}</small> ${t}</button>`;
+            }).join('');
+            document.getElementById('as-alliances').innerHTML = v.alliances.map((a, i) =>
+                `<div class="as-alliance ${i === v.picker ? 'picking' : ''}"><b>A${i + 1}</b> ${a.join(' · ')}</div>`).join('');
+        }
+
+        socket.on('alliance_selection', (v) => {
+            allianceView = v;
+            renderAlliances();
+            if (v && v.answer) showToast(`${v.answer.team} ${v.answer.accept ? 'accepted' : 'declined'}`, v.answer.accept ? 'success' : 'info');
+        });
+
+        document.getElementById('as-start-btn').addEventListener('click', () => {
+            if (matchInProgress) return showToast('Finish the match first', 'error');
+            const go = () => socket.emit('as_start', { count: parseInt(document.getElementById('as-count').value) || 4, timer: document.getElementById('as-timer').value });
+            if (allianceView && allianceView.alliances.some((a) => a.length > 1)) showConfirm('Restart alliance selection from the current rankings? Picks so far are lost.', go);
+            else go();
+        });
+        document.getElementById('as-show-btn').addEventListener('click', () => socket.emit('as_show'));
+        document.getElementById('as-hide-btn').addEventListener('click', readyDisplay);
+        document.getElementById('as-accept-btn').addEventListener('click', () => socket.emit('as_respond', { accept: true }));
+        document.getElementById('as-decline-btn').addEventListener('click', () => socket.emit('as_respond', { accept: false }));
+        document.getElementById('as-cancel-btn').addEventListener('click', () => socket.emit('as_cancel_invite'));
+        document.getElementById('as-undo-btn').addEventListener('click', () => socket.emit('as_undo'));
 
         validateMatchData();
     </script>

@@ -207,6 +207,37 @@
         </div>
     </div>
 
+    <!-- Alliance Selection Screen (laid out like the FRC broadcast: 1280x720 stage, scales to fit) -->
+    <div id="alliances-screen" class="screen">
+        <div class="as-stage">
+            <div id="as-spot" class="as-spot">
+                <div id="as-spot-head" class="as-spot-head"></div>
+                <div class="as-spot-body">
+                    <img src="/static/img/alliance-selection-logo.png" alt="FIRST Robotics Competition" class="as-spot-logo">
+                    <div id="as-spot-team" class="as-spot-team"></div>
+                    <div id="as-spot-name" class="as-spot-name"></div>
+                    <div id="as-spot-result" class="as-spot-result"></div>
+                </div>
+            </div>
+
+            <h2 class="as-title as-avail-title">Available Teams</h2>
+            <div id="as-pool" class="as-pool"></div>
+
+            <h2 class="as-title as-alliances-title">Alliances</h2>
+            <div id="as-timer" class="as-timer">
+                <span class="as-hourglass"><svg viewBox="0 0 24 24"><path d="M6 2h12v2h-1v3.2c0 1.4-.7 2.6-1.9 3.4L13.5 12l1.6 1.4c1.2.8 1.9 2 1.9 3.4V20h1v2H6v-2h1v-3.2c0-1.4.7-2.6 1.9-3.4l1.6-1.4-1.6-1.4C7.7 9.8 7 8.6 7 7.2V4H6V2zm3 2v3.2c0 .8.4 1.4 1 1.8L12.4 11h-.8L14 9c.6-.4 1-1 1-1.8V4H9zm3 9.6-2 1.6c-.6.4-1 1-1 1.8V20h6v-3c0-.8-.4-1.4-1-1.8l-2-1.6z"/></svg></span>
+                <span id="as-clock" class="as-clock">2:00</span>
+            </div>
+            <div id="as-table" class="as-table"></div>
+
+            <div class="as-lower">
+                <div class="as-lower-logo"><img src="/static/img/lower-third-logo.png" alt="FIRST"></div>
+                <div class="as-lower-title">IRISH Off Season Event presented by Innovation Robotics</div>
+                <div class="as-lower-sub">Alliance Selection</div>
+            </div>
+        </div>
+    </div>
+
     <script>
         const socket = io();
         let currentScreen = 'prematch';
@@ -539,6 +570,10 @@
                 document.getElementById('endgame-indicator').style.display = 'none';
                 if (state.timer) applyTimer(state.timer, true);
                 showScreen('live');
+            } else if (state.screen === 'alliances' && state.data) {
+                asPrev = null;
+                renderAlliances({ ...state.data, answer: null });
+                showScreen('alliances');
             } else if (state.screen === 'postmatch' && state.data) {
                 updatePostmatchData(state.data);
                 showScreen('postmatch');
@@ -579,6 +614,79 @@
         socket.on('match_stopped', () => {
             console.log('Match has been stopped');
             showScreen('prematch');
+        });
+
+        // ----- Alliance selection -----
+        let asPrev = null;
+        let asResultTimer = null;
+        let asDeadline = null; // ms timestamp the current captain's clock runs out, null = not running
+        const asName = (v, t) => (v.names[t] && v.names[t] !== 'Team ' + t ? v.names[t] : '');
+
+        function asSpot(head, team, name, result, cls) {
+            document.getElementById('as-spot-head').textContent = head;
+            document.getElementById('as-spot-team').textContent = team;
+            document.getElementById('as-spot-name').textContent = name;
+            document.getElementById('as-spot-result').textContent = result;
+            document.getElementById('as-spot').className = 'as-spot ' + cls;
+        }
+
+        function asSpotTurn(v) {
+            if (v.done) return asSpot('Alliances Are Set', '', 'Good luck in the playoffs!', '', 'done');
+            const captain = v.alliances[v.picker][0];
+            asSpot(`Alliance ${v.picker + 1} is picking`, captain, `Captain${asName(v, captain) ? ' · ' + asName(v, captain) : ''}`, '', 'turn');
+        }
+
+        function renderAlliances(v) {
+            if (!v) return;
+            const prevPicks = new Set(asPrev ? asPrev.alliances.flatMap((a) => a.slice(1)) : []);
+
+            // Alliances table: gold number, then captain and picks; the pending invite blinks in its slot
+            document.getElementById('as-table').innerHTML = v.alliances.map((a, i) => {
+                const teams = a.map((t, k) => `<span class="${k > 0 && asPrev && !prevPicks.has(t) ? 'new' : ''}">${t}</span>`);
+                if (i === v.picker && v.pending) teams.push(`<span class="invited">${v.pending}</span>`);
+                return `<div class="as-row ${i === v.picker ? 'picking' : ''}"><div class="as-seed">${i + 1}</div><div class="as-teams">${teams.join('')}</div></div>`;
+            }).join('');
+
+            // Available teams: seed + number, filled top to bottom then left to right
+            const onAlliance = new Set(v.alliances.flat());
+            const pool = v.done ? [] : v.seeds.filter((t) => !onAlliance.has(t));
+            const poolEl = document.getElementById('as-pool');
+            poolEl.style.gridTemplateRows = `repeat(${Math.max(4, Math.ceil(pool.length / 5))}, 1fr)`;
+            poolEl.innerHTML = pool.map((t) =>
+                `<div class="as-cell ${v.declined.includes(t) ? 'declined' : ''} ${t === v.pending ? 'invited' : ''}"><span class="as-cell-seed">${v.seeds.indexOf(t) + 1}</span><span class="as-cell-num">${t}</span></div>`).join('');
+            document.querySelector('.as-avail-title').style.visibility = pool.length ? 'visible' : 'hidden';
+
+            // Pick clock: runs while the captain decides, freezes on an invite, resets after each answer
+            asDeadline = v.timer && !v.pending && !v.done ? Date.now() + v.timer * 1000 - v.turn_elapsed : null;
+            document.getElementById('as-timer').style.visibility = v.timer && !v.done ? 'visible' : 'hidden';
+            asTick();
+
+            // Spotlight panel
+            clearTimeout(asResultTimer);
+            if (v.pending) {
+                asSpot(`Alliance ${v.picker + 1} invites`, v.pending, asName(v, v.pending), '', 'inviting');
+                if (!asPrev || asPrev.pending !== v.pending) play('audio-shift');
+            } else if (v.answer) {
+                asSpot(`Alliance ${v.answer.alliance} invites`, v.answer.team, asName(v, v.answer.team), v.answer.accept ? 'Accepts!' : 'Respectfully declines', v.answer.accept ? 'accepted' : 'declined');
+                if (v.answer.accept) play('audio-match-result');
+                asResultTimer = setTimeout(() => asSpotTurn(v), 3000);
+            } else {
+                asSpotTurn(v);
+            }
+            asPrev = v;
+        }
+
+        function asTick() {
+            if (asDeadline == null) return;
+            const left = Math.max(0, Math.ceil((asDeadline - Date.now()) / 1000));
+            document.getElementById('as-clock').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+            document.getElementById('as-timer').classList.toggle('low', left <= 10);
+        }
+        setInterval(asTick, 250);
+
+        socket.on('alliance_selection', (v) => {
+            if (v && v.show) { asPrev = null; showScreen('alliances'); }
+            renderAlliances(v);
         });
 
         // Initial load

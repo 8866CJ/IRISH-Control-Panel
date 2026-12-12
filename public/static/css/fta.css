@@ -596,3 +596,20 @@ body {
 .btn-secondary:hover {
     background: #555;
 }
+
+/* Alliance selection */
+.as-setup { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 15px; }
+.as-setup input { width: 70px; padding: 10px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.3); background: rgba(0,0,0,0.3); color: #fff; font-size: 1em; }
+.as-status { font-size: 1.3em; font-weight: bold; margin-bottom: 12px; color: #f5b800; }
+.as-invite { gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px; margin-bottom: 12px; border-radius: 10px; background: rgba(245,184,0,0.15); border: 2px solid #f5b800; font-size: 1.2em; font-weight: bold; }
+.as-invite span { flex: 1; min-width: 200px; }
+.as-available { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin-bottom: 15px; }
+.as-team { padding: 12px 6px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.3); background: rgba(255,255,255,0.08); color: #fff; font-size: 1.15em; font-weight: bold; cursor: pointer; }
+.as-team small { color: #aaa; font-size: 0.7em; }
+.as-team:hover:not(:disabled) { border-color: #f5b800; background: rgba(245,184,0,0.2); }
+.as-team:disabled { cursor: not-allowed; opacity: 0.35; }
+.as-team.declined { text-decoration: line-through; }
+.as-team.taken { opacity: 0.15; }
+.as-alliances { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-bottom: 15px; }
+.as-alliance { padding: 10px; border-radius: 8px; background: rgba(255,255,255,0.06); border: 2px solid transparent; }
+.as-alliance.picking { border-color: #f5b800; }

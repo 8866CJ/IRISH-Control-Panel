@@ -510,3 +510,88 @@ header {
     color: #ff6b6b;
     animation: pulse 1s infinite;
 }
+
+/* ---------- Alliance selection (FRC broadcast look) ---------- */
+#alliances-screen {
+    align-items: center;
+    justify-content: center;
+    background-color: #ecdcb6;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='360' viewBox='0 0 640 360'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath d='M-40 90 C120 20 220 170 380 100 S600 30 700 80' stroke='%23f4e9cf' stroke-width='46'/%3E%3Cpath d='M-40 260 C140 190 240 330 400 260 S620 200 700 240' stroke='%23e3cfa2' stroke-width='30'/%3E%3C/g%3E%3C/svg%3E");
+    background-size: 60vw auto;
+    font-family: 'Segoe UI', 'Source Sans Pro', Arial, sans-serif;
+    color: #1d1d1d;
+}
+/* 16:9 stage; every size below is in cqw so the layout matches the 1280x720 broadcast at any resolution (1cqw = 12.8px) */
+.as-stage {
+    position: relative;
+    width: min(100vw, 177.78vh);
+    aspect-ratio: 16 / 9;
+    container-type: size;
+}
+.as-stage > * { position: absolute; }
+.as-title { font-size: 2.1cqw; font-weight: 700; margin: 0; color: #1d1d1d; }
+
+/* top-left: what is happening right now (the broadcast has the camera here) */
+.as-spot {
+    left: 4.5cqw; top: 2.3cqw; width: 47.5cqw; height: 22.5cqw;
+    display: flex; flex-direction: column; background: #fff;
+    box-shadow: 0 0.3cqw 0.8cqw rgba(0,0,0,0.18);
+}
+.as-spot-head {
+    background: #dcaa33; padding: 0.6cqw 1.4cqw; font-size: 2cqw; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1cqw;
+    transition: background 0.3s;
+}
+.as-spot-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; }
+.as-spot-team { font-size: 9cqw; font-weight: 800; line-height: 1; }
+.as-spot-name { font-size: 1.7cqw; color: #555; min-height: 1.3em; }
+.as-spot-result { font-size: 2.8cqw; font-weight: 800; text-transform: uppercase; min-height: 1.2em; }
+.as-spot-logo { display: none; width: 60%; }
+.as-spot.done .as-spot-logo { display: block; }
+.as-spot.done .as-spot-team { display: none; }
+.as-spot.inviting .as-spot-team { animation: asBlink 1s ease-in-out infinite; }
+.as-spot.accepted .as-spot-head { background: #2e9b4f; color: #fff; }
+.as-spot.accepted .as-spot-result { color: #2e9b4f; animation: asPop 0.5s cubic-bezier(.2,1.6,.4,1) both; }
+.as-spot.declined .as-spot-head { background: #c0392b; color: #fff; }
+.as-spot.declined .as-spot-result { color: #c0392b; }
+
+/* bottom-left: available teams */
+.as-avail-title { left: 4.5cqw; top: 25.6cqw; }
+.as-pool {
+    left: 4.5cqw; top: 29cqw; height: 13cqw;
+    display: grid; grid-auto-flow: column; grid-auto-columns: 9.4cqw; gap: 0.4cqw 0.4cqw;
+}
+.as-cell { display: flex; background: #fff; box-shadow: 0 0.15cqw 0.4cqw rgba(0,0,0,0.15); font-weight: 700; }
+.as-cell-seed { width: 2.7cqw; background: #5b8a95; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 1.4cqw; }
+.as-cell-num { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 1.9cqw; }
+.as-cell.declined { opacity: 0.45; }
+.as-cell.declined .as-cell-num { text-decoration: line-through; }
+.as-cell.invited { outline: 0.25cqw solid #dcaa33; animation: asBlink 1s ease-in-out infinite; }
+
+/* right: alliances table and pick clock */
+.as-alliances-title { left: 61.3cqw; top: 1.9cqw; }
+.as-timer { left: 79.3cqw; top: 1.6cqw; height: 3.9cqw; display: flex; box-shadow: 0 0.15cqw 0.4cqw rgba(0,0,0,0.15); }
+.as-hourglass { width: 3.9cqw; background: #dcaa33; display: flex; align-items: center; justify-content: center; }
+.as-hourglass svg { width: 2.4cqw; height: 2.4cqw; fill: #1d1d1d; }
+.as-clock { width: 9.4cqw; background: #fff; display: flex; align-items: center; justify-content: center; font-size: 2.8cqw; font-weight: 700; }
+.as-timer.low .as-clock { color: #c0392b; }
+.as-table { left: 61.3cqw; top: 6.1cqw; width: 31.3cqw; display: flex; flex-direction: column; gap: 0.4cqw; }
+.as-row { display: flex; height: 3.9cqw; background: #fff; box-shadow: 0 0.15cqw 0.4cqw rgba(0,0,0,0.15); transition: transform 0.3s; }
+.as-seed { width: 3.9cqw; background: #dcaa33; display: flex; align-items: center; justify-content: center; font-size: 2.1cqw; font-weight: 700; }
+.as-teams { flex: 1; display: flex; align-items: center; gap: 2.6cqw; padding-left: 1.6cqw; font-size: 1.9cqw; font-weight: 600; }
+.as-teams span { min-width: 4cqw; }
+.as-teams .new { animation: asPop 0.6s cubic-bezier(.2,1.6,.4,1) both; color: #2e9b4f; }
+.as-teams .invited { color: #999; animation: asBlink 1s ease-in-out infinite; }
+.as-row.picking { transform: translateX(-0.8cqw); outline: 0.25cqw solid #dcaa33; }
+
+/* lower third */
+.as-lower {
+    left: 9.6cqw; top: 45.2cqw; width: 80.9cqw; height: 9cqw; background: #fff;
+    box-shadow: 0 0.3cqw 0.8cqw rgba(0,0,0,0.18);
+}
+.as-lower-logo { position: absolute; left: 0; top: 0; bottom: 0; width: 17.6cqw; display: flex; align-items: center; justify-content: center; }
+.as-lower-logo img { height: 6.6cqw; }
+.as-lower-title { position: absolute; left: 18.6cqw; right: 2cqw; top: 0.6cqw; height: 5cqw; display: flex; align-items: center; font-size: 1.85cqw; font-weight: 700; }
+.as-lower-sub { position: absolute; left: 17.6cqw; right: 0; bottom: 0; height: 2.8cqw; background: #dcaa33; display: flex; align-items: center; padding-left: 1cqw; font-size: 1.55cqw; font-weight: 700; }
+
+@keyframes asPop { 0% { opacity: 0; transform: scale(2); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes asBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }

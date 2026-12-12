@@ -4,6 +4,7 @@
 // ("Field") so every scoring tap, timer tick and broadcast is handled in order.
 import { DurableObject } from 'cloudflare:workers';
 import * as game from './game.js';
+import { selection } from './alliance.js';
 
 export default {
   // Only /api/*, /ws and /demo/* reach this (see assets.run_worker_first in wrangler.jsonc).
@@ -215,6 +216,22 @@ export class Field extends DurableObject {
     if (period === 'END GAME' && !m.connection && roll(0.05)) await tap({ event_type: 'connection' });
   }
 
+  /** Alliance selection as the FTA and display see it (null if never started). */
+  async allianceView(extra = {}) {
+    const a = await this.ctx.storage.get('alliances');
+    if (!a) return null;
+    // turn_elapsed is relative so displays can count down without trusting their own clocks
+    return { ...selection(a.seeds, a.count, a.log), seeds: a.seeds, names: a.names, count: a.count, pending: a.pending,
+      timer: a.timer || 0, turn_elapsed: Date.now() - (a.turnAt || Date.now()), ...extra };
+  }
+
+  async allianceUpdate(patch, extra) {
+    const a = await this.ctx.storage.get('alliances');
+    if (!a) return;
+    await this.ctx.storage.put('alliances', { ...a, ...patch });
+    this.broadcast('alliance_selection', await this.allianceView(extra));
+  }
+
   rankChange(r) {
     if (r.previous_rank == null) return '—';
     if (r.current_rank < r.previous_rank) return '↑';
@@ -424,6 +441,7 @@ export class Field extends DurableObject {
     if (s.running && s.matchId) screen = { ...screen, name: 'live', matchId: s.matchId };
     if (screen?.name) {
       const out = { screen: screen.name, review: Boolean(screen.review), data: screen.prematch || null, timer: null };
+      if (screen.name === 'alliances') out.data = await this.allianceView();
       const sm = screen.name === 'live' || screen.name === 'postmatch' ? await this.getMatch(screen.matchId) : null;
       if (sm) {
         out.data = this.matchDict(sm);
@@ -434,6 +452,8 @@ export class Field extends DurableObject {
       }
       this.send(ws, 'screen_state', out);
     }
+    const av = await this.allianceView();
+    if (av) this.send(ws, 'alliance_selection', av);
     const m = s.running ? await this.getMatch(s.matchId) : null;
     if (!m) return;
     this.send(ws, 'match_started', { ...this.matchDict(m), status: 'in_progress' });
@@ -679,5 +699,49 @@ const HANDLERS = {
     await this.calculateRps(m.id);
     await this.setScreen({ name: 'postmatch', matchId: m.id, review: false });
     this.broadcast('show_postmatch', this.matchDict(await this.getMatch(m.id)));
+  },
+
+  // ----- alliance selection (FTA runs it, display shows it) -----
+
+  /** Snapshot the current rankings as the seed list and put selection on the display. */
+  async as_start(data) {
+    const rows = await this.all('SELECT t.number, t.name FROM team t LEFT JOIN team_ranking r ON r.team_id = t.id ORDER BY r.ranking_points IS NULL, r.ranking_points DESC, r.id, t.number');
+    const count = Math.min(Math.max(toInt(data.count) || 4, 2), 8);
+    const timer = Math.min(toInt(data.timer) ?? 120, 600); // seconds a captain gets to pick, 0 = no clock
+    await this.ctx.storage.put('alliances', { seeds: rows.map((r) => r.number), names: Object.fromEntries(rows.map((r) => [r.number, r.name])), count, timer, turnAt: Date.now(), log: [], pending: null });
+    await this.setScreen({ name: 'alliances', review: false });
+    this.broadcast('alliance_selection', await this.allianceView({ show: true }));
+  },
+
+  async as_show() {
+    if (!(await this.allianceView())) return;
+    await this.setScreen({ name: 'alliances', review: false });
+    this.broadcast('alliance_selection', await this.allianceView({ show: true }));
+  },
+
+  /** The picking captain names a team; it shows on the display until the team answers. */
+  async as_invite(data) {
+    const v = await this.allianceView();
+    const team = toInt(data.team);
+    if (!v || !v.available.includes(team)) return;
+    await this.allianceUpdate({ pending: team });
+  },
+
+  async as_respond(data) {
+    const a = await this.ctx.storage.get('alliances');
+    if (!a?.pending) return;
+    const before = await this.allianceView();
+    const answer = { team: a.pending, accept: Boolean(data.accept), alliance: before.picker + 1 };
+    await this.allianceUpdate({ pending: null, turnAt: Date.now(), log: [...a.log, { team: a.pending, accept: answer.accept }] }, { answer });
+  },
+
+  async as_cancel_invite() {
+    await this.allianceUpdate({ pending: null });
+  },
+
+  async as_undo() {
+    const a = await this.ctx.storage.get('alliances');
+    if (!a) return;
+    await this.allianceUpdate(a.pending ? { pending: null } : { log: a.log.slice(0, -1), turnAt: Date.now() });
   },
 };
