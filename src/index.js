@@ -128,7 +128,8 @@ export class Field extends DurableObject {
 
   /** Find a team by number, creating "Team N" if it doesn't exist. Returns its id. */
   async teamId(number) {
-    await this.run("INSERT INTO team (number, name) VALUES (?, 'Team ' || ?) ON CONFLICT(number) DO NOTHING", number, number);
+    // name built in JS: D1 binds JS numbers as REAL, so 'Team ' || ? gave "Team 8866.0"
+    await this.run('INSERT INTO team (number, name) VALUES (?, ?) ON CONFLICT(number) DO NOTHING', number, `Team ${number}`);
     return (await this.first('SELECT id FROM team WHERE number = ?', number)).id;
   }
 
