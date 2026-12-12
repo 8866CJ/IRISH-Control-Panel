@@ -263,6 +263,16 @@
             exitReviewMode();
         });
 
+        // On (re)connect the server says whether a review is open, so a reloaded phone rejoins it.
+        socket.on('screen_state', (state) => {
+            if (state.review && state.review_match_id) {
+                currentMatchId = state.review_match_id;
+                enterReviewMode();
+            } else if (!state.review && reviewMode) {
+                exitReviewMode();
+            }
+        });
+
         function enterReviewMode() {
             reviewMode = true;
             document.getElementById('review-mode-overlay').style.display = 'flex';

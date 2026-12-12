@@ -440,8 +440,8 @@ export class Field extends DurableObject {
     let screen = await this.ctx.storage.get('screen');
     // A running match always owns the display, whatever else last touched the screen.
     if (s.running && s.matchId) screen = { ...screen, name: 'live', matchId: s.matchId };
-    if (screen?.name) {
-      const out = { screen: screen.name, review: Boolean(screen.review), data: screen.prematch || null, timer: null };
+    if (screen?.name || screen?.review) {
+      const out = { screen: screen.name, review: Boolean(screen.review), review_match_id: screen.review ? screen.reviewMatchId ?? null : null, data: screen.prematch || null, timer: null };
       if (screen.name === 'alliances') out.data = await this.allianceView();
       const sm = screen.name === 'live' || screen.name === 'postmatch' ? await this.getMatch(screen.matchId) : null;
       if (sm) {
@@ -678,7 +678,7 @@ const HANDLERS = {
   },
 
   async fta_show_review(data) {
-    await this.setScreen({ review: true });
+    await this.setScreen({ review: true, reviewMatchId: toInt(data.match_id) }); // so a reloaded referee phone can rejoin the review
     this.broadcast('show_review', { match_id: data.match_id ?? null });
   },
 
