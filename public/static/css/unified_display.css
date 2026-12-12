@@ -512,7 +512,7 @@ header {
 }
 
 /* ---------- Alliance selection (FRC broadcast look) ---------- */
-#alliances-screen {
+#alliances-screen, #bracket-screen {
     align-items: center;
     justify-content: center;
     background-color: #ecdcb6;
@@ -595,3 +595,24 @@ header {
 
 @keyframes asPop { 0% { opacity: 0; transform: scale(2); } 100% { opacity: 1; transform: scale(1); } }
 @keyframes asBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+/* ---------- Playoff bracket (same stage and units as alliance selection) ---------- */
+.br-title { left: 4.5cqw; top: 1.9cqw; }
+.br-format { left: 25cqw; top: 2.5cqw; font-size: 1.5cqw; font-weight: 600; color: #6b5a2e; }
+.br-rounds { left: 3cqw; right: 3cqw; top: 6cqw; height: 37.5cqw; display: flex; gap: 2cqw; }
+.br-col { flex: 1; display: flex; flex-direction: column; justify-content: space-around; }
+.br-series, .br-champ { background: #fff; box-shadow: 0 0.15cqw 0.4cqw rgba(0,0,0,0.15); }
+.br-series.bye { opacity: 0.75; }
+.br-name { font-size: 1.05cqw; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08cqw; padding: 0.25cqw 0.6cqw; background: #dcaa33; }
+.br-row { display: flex; align-items: center; height: 2.6cqw; border-top: 0.1cqw solid #eee; font-size: 1.4cqw; font-weight: 600; }
+.br-seed { width: 2.6cqw; align-self: stretch; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; }
+.br-row.red .br-seed { background: #c0392b; }
+.br-row.blue .br-seed { background: #2471a3; }
+.br-row.tbd .br-seed { background: #ccc; }
+.br-teams { flex: 1; padding-left: 0.8cqw; white-space: nowrap; overflow: hidden; }
+.br-wins { width: 2.6cqw; text-align: center; font-weight: 800; }
+.br-row.won { font-weight: 800; }
+.br-row.won .br-wins { background: #dcaa33; align-self: stretch; display: flex; align-items: center; justify-content: center; }
+.br-row.lost { opacity: 0.4; }
+.br-champ.set { outline: 0.3cqw solid #dcaa33; animation: asPop 0.6s cubic-bezier(.2,1.6,.4,1) both; }
+.br-champ .br-row.won .br-seed { background: #dcaa33; color: #1d1d1d; }

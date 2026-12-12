@@ -69,6 +69,7 @@
 
             <div class="control-buttons">
                 <div class="control-section">
+                    <button id="load-next-btn" class="btn btn-success">Load Next Match</button>
                     <button id="new-match-btn" class="btn btn-warning">New Match</button>
                     <button id="update-display-btn" class="btn btn-primary">Update Display</button>
                     <button id="show-postmatch-btn" class="btn btn-secondary">Show Post-Match</button>
@@ -130,6 +131,18 @@
                 </div>
             </div>
         </div>
+        <div class="match-history-section schedule-section">
+            <h2>Qualification Schedule</h2>
+            <div class="as-setup">
+                <label for="sched-per-team">Matches per team:</label>
+                <input type="number" id="sched-per-team" min="1" max="30" value="4">
+                <button id="sched-generate-btn" class="btn btn-primary">Generate Schedule</button>
+                <button id="sched-save-btn" class="btn btn-success" disabled>Save Schedule</button>
+            </div>
+            <div id="sched-summary" class="sched-summary"></div>
+            <div id="sched-preview" class="sched-preview"></div>
+        </div>
+
         <div class="match-history-section alliance-section">
             <h2>Alliance Selection</h2>
             <div class="as-setup">
@@ -160,6 +173,20 @@
                 <button id="as-undo-btn" class="btn btn-warning">Undo</button>
                 <button id="as-stop-btn" class="btn btn-danger">Stop Selection</button>
             </div>
+        </div>
+        <div class="match-history-section playoffs-section">
+            <h2>Playoffs</h2>
+            <div class="as-setup">
+                <label for="po-format">Series:</label>
+                <select id="po-format">
+                    <option value="2">Best of 3</option>
+                    <option value="1">Single match</option>
+                </select>
+                <button id="po-generate-btn" class="btn btn-primary">Generate Playoffs</button>
+                <button id="po-show-btn" class="btn btn-secondary">Show Bracket on Display</button>
+                <button id="po-reset-btn" class="btn btn-danger">Reset Playoffs</button>
+            </div>
+            <div id="po-bracket" class="po-bracket"><p>Finish alliance selection, then generate the bracket. Matches are created automatically as series finish.</p></div>
         </div>
     </div>
 
@@ -553,7 +580,8 @@
                     const matchesList = document.getElementById('saved-matches-list');
                     if (matches && matches.length > 0) {
                         matchesList.innerHTML = matches.map(match => {
-                            const matchType = match.match_type || '?';
+                            const matchType = typeLabel(match.match_type);
+                            const surrogate = match.surrogates ? ` <small class="surrogate">surrogate: ${match.surrogates}</small>` : '';
                             const redTeam1 = match.red_team1?.number || '?';
                             const redTeam2 = match.red_team2?.number || '?';
                             const blueTeam1 = match.blue_team1?.number || '?';
@@ -564,7 +592,7 @@
                             return `
                                 <div class="match-item ${match.id === currentMatchId ? 'active-match' : ''}" data-match-id="${match.id}">
                                     <div class="match-info">
-                                        <strong>${matchType} ${match.match_number}</strong>
+                                        <strong>${matchType} ${match.match_number}</strong> <small class="match-state">${match.status}</small>${surrogate}
                                         <div class="match-teams">
                                             <span class="red-teams">Red: ${redTeam1}/${redTeam2}</span> vs 
                                             <span class="blue-teams">Blue: ${blueTeam1}/${blueTeam2}</span>
@@ -600,7 +628,11 @@
                         currentMatchId = match.id;
                         console.log('Loaded match ID:', currentMatchId);
                         
-                        document.getElementById('match-type').value = match.match_type || '';
+                        const typeSelect = document.getElementById('match-type');
+                        if (match.match_type && ![...typeSelect.options].some((o) => o.value === match.match_type)) {
+                            typeSelect.add(new Option(typeLabel(match.match_type), match.match_type));
+                        }
+                        typeSelect.value = match.match_type || '';
                         document.getElementById('match-number').value = match.match_number || '';
                         document.getElementById('red-team1').value = match.red_team1?.number || '';
                         document.getElementById('red-team2').value = match.red_team2?.number || '';
@@ -708,7 +740,92 @@
         document.getElementById('as-stop-btn').addEventListener('click', () =>
             showConfirm('Stop alliance selection? Picks so far are cleared and the display goes back to the match screen.', () => socket.emit('as_stop')));
 
+        // ----- Match labels, Load Next Match -----
+        // "quarterfinal_2" -> "Quarterfinal 2", "qualification" -> "Qualification"
+        function typeLabel(t) {
+            return String(t || '?').split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+        }
+
+        document.getElementById('load-next-btn').addEventListener('click', async () => {
+            if (matchInProgress) return showToast('A match is running', 'error');
+            const matches = await fetch('/api/matches').then((r) => r.json());
+            const next = matches.find((m) => m.status === 'scheduled' && m.id !== currentMatchId) || matches.find((m) => m.status === 'scheduled');
+            if (!next) return showToast('No scheduled matches left. Generate a schedule or the playoffs.', 'info', 4000);
+            loadMatch(next.id);
+            showToast(`Loaded ${typeLabel(next.match_type)} Match ${next.match_number}. Press Update Display, then Start.`, 'success', 4000);
+        });
+
+        // ----- Playoffs -----
+        let playoffView = null;
+        const allianceTeams = (n) => (playoffView.alliances[n - 1] || []).join(' ');
+
+        function renderPlayoffs() {
+            const el = document.getElementById('po-bracket');
+            const v = playoffView;
+            if (!v) {
+                el.innerHTML = '<p>Finish alliance selection, then generate the bracket. Matches are created automatically as series finish.</p>';
+                return;
+            }
+            const side = (s, color) => {
+                const a = s[color];
+                if (a == null) return `<span class="po-side tbd">${s.bye && color === 'blue' ? 'BYE' : 'TBD'}</span>`;
+                const wins = s.bye ? '' : `<b>${s[color + 'Wins']}</b>`;
+                return `<span class="po-side ${color} ${s.winner === a ? 'won' : ''}">A${a} <small>${allianceTeams(a)}</small> ${wins}</span>`;
+            };
+            el.innerHTML = (v.champion ? `<div class="po-champ">🏆 Champions: Alliance ${v.champion} (${allianceTeams(v.champion)})</div>` : '')
+                + v.rounds.map((round) => `<div class="po-round">${round.map((s) =>
+                    `<div class="po-series"><div class="po-name">${s.name}</div>${side(s, 'red')}${side(s, 'blue')}</div>`).join('')}</div>`).join('');
+        }
+
+        socket.on('playoffs', (v) => { playoffView = v; renderPlayoffs(); loadMatchesList(); });
+        socket.on('playoffs_error', (d) => showToast(d.message, 'error', 5000));
+        document.getElementById('po-generate-btn').addEventListener('click', () =>
+            socket.emit('fta_generate_playoffs', { wins_needed: document.getElementById('po-format').value }));
+        document.getElementById('po-show-btn').addEventListener('click', () => socket.emit('fta_show_bracket'));
+        document.getElementById('po-reset-btn').addEventListener('click', () =>
+            showConfirm('Reset playoffs? Every playoff match and its scores is deleted.', () => socket.emit('fta_reset_playoffs')));
+
         validateMatchData();
+    </script>
+    <script type="module">
+        // Qualification schedule: built here in the browser, then saved by the server.
+        import { makeSchedule } from '/static/js/schedule.js';
+        let draft = null;
+
+        document.getElementById('sched-generate-btn').addEventListener('click', async () => {
+            const perTeam = parseInt(document.getElementById('sched-per-team').value);
+            const teams = (await fetch('/api/teams').then((r) => r.json())).map((t) => t.number);
+            if (!(perTeam >= 1)) return showToast('Matches per team must be at least 1', 'error');
+            if (teams.length < 4) return showToast(`Need at least 4 teams, found ${teams.length}. Add teams in Admin.`, 'error', 5000);
+            const btn = document.getElementById('sched-generate-btn');
+            btn.disabled = true;
+            btn.textContent = 'Generating...';
+            await new Promise((r) => setTimeout(r, 30)); // let the button repaint before the heavy loop
+            draft = makeSchedule(teams, perTeam);
+            btn.disabled = false;
+            btn.textContent = 'Generate Again';
+            const surrogates = draft.reduce((n, m) => n + m.surrogates.length, 0);
+            document.getElementById('sched-summary').textContent = `${teams.length} teams x ${perTeam} matches = ${draft.length} matches`
+                + (surrogates ? ` (${surrogates} surrogate slot${surrogates > 1 ? 's' : ''}: played, but no ranking points)` : '') + '. Not saved yet.';
+            const tag = (m, t) => (m.surrogates.includes(t) ? `${t}<sup>S</sup>` : t);
+            document.getElementById('sched-preview').innerHTML = '<table><tr><th>#</th><th>Red</th><th>Blue</th></tr>'
+                + draft.map((m, i) => `<tr><td>${i + 1}</td><td class="red">${m.red.map((t) => tag(m, t)).join(' ')}</td><td class="blue">${m.blue.map((t) => tag(m, t)).join(' ')}</td></tr>`).join('')
+                + '</table>';
+            document.getElementById('sched-save-btn').disabled = false;
+        });
+
+        document.getElementById('sched-save-btn').addEventListener('click', () => {
+            if (!draft) return;
+            showConfirm(`Save this ${draft.length}-match schedule? Qualification matches not played yet are replaced.`, () => socket.emit('fta_save_schedule', { matches: draft }));
+        });
+
+        socket.on('schedule_saved', (d) => {
+            showToast(`Schedule saved: ${d.matches} qualification matches. Use Load Next Match to run them.`, 'success', 5000);
+            document.getElementById('sched-summary').textContent = `Saved: ${d.matches} qualification matches.`;
+            document.getElementById('sched-save-btn').disabled = true;
+            loadMatchesList();
+        });
+        socket.on('schedule_error', (d) => showToast(d.message, 'error', 6000));
     </script>
 </body>
 </html>

@@ -238,6 +238,20 @@
         </div>
     </div>
 
+    <!-- Playoff Bracket Screen (same broadcast look as alliance selection) -->
+    <div id="bracket-screen" class="screen">
+        <div class="as-stage">
+            <h2 class="as-title br-title">Playoff Bracket</h2>
+            <div id="br-format" class="br-format"></div>
+            <div id="br-rounds" class="br-rounds"></div>
+            <div class="as-lower">
+                <div class="as-lower-logo"><img src="/static/img/lower-third-logo.png" alt="FIRST"></div>
+                <div class="as-lower-title">IRISH Off Season Event presented by Innovation Robotics</div>
+                <div class="as-lower-sub">Playoffs</div>
+            </div>
+        </div>
+    </div>
+
     <script>
         const socket = io();
         let currentScreen = 'prematch';
@@ -570,6 +584,9 @@
                 document.getElementById('endgame-indicator').style.display = 'none';
                 if (state.timer) applyTimer(state.timer, true);
                 showScreen('live');
+            } else if (state.screen === 'bracket' && state.data) {
+                renderBracket(state.data);
+                showScreen('bracket');
             } else if (state.screen === 'alliances' && state.data) {
                 asPrev = null;
                 renderAlliances({ ...state.data, answer: null });
@@ -684,6 +701,28 @@
             document.getElementById('as-timer').classList.toggle('low', left <= 10);
         }
         setInterval(asTick, 250);
+
+        // ----- Playoff bracket -----
+        function renderBracket(v) {
+            if (!v) return;
+            const teams = (a) => (v.alliances[a - 1] || []).join('&nbsp;&nbsp;&nbsp;');
+            const row = (s, color) => {
+                const a = s[color];
+                if (a == null) return `<div class="br-row tbd"><span class="br-seed"></span><span class="br-teams">${s.bye && color === 'blue' ? 'BYE' : ''}</span><span class="br-wins"></span></div>`;
+                const state = s.winner === a ? 'won' : s.winner != null ? 'lost' : '';
+                return `<div class="br-row ${color} ${state}"><span class="br-seed">${a}</span><span class="br-teams">${teams(a)}</span><span class="br-wins">${s.bye ? '' : s[color + 'Wins']}</span></div>`;
+            };
+            const cols = v.rounds.map((round) => `<div class="br-col">${round.map((s) =>
+                `<div class="br-series ${s.bye ? 'bye' : ''}"><div class="br-name">${s.name}</div>${row(s, 'red')}${row(s, 'blue')}</div>`).join('')}</div>`);
+            cols.push(`<div class="br-col"><div class="br-champ ${v.champion ? 'set' : ''}"><div class="br-name">Champions</div>${v.champion
+                ? `<div class="br-row won"><span class="br-seed">${v.champion}</span><span class="br-teams">${teams(v.champion)}</span><span class="br-wins">🏆</span></div>`
+                : '<div class="br-row tbd"><span class="br-seed"></span><span class="br-teams"></span><span class="br-wins"></span></div>'}</div></div>`);
+            document.getElementById('br-rounds').innerHTML = cols.join('');
+            document.getElementById('br-format').textContent = v.winsNeeded === 1 ? 'Single match series' : 'Best of 3 series';
+        }
+
+        socket.on('show_bracket', (v) => { renderBracket(v); showScreen('bracket'); });
+        socket.on('playoffs', (v) => { if (currentScreen === 'bracket') renderBracket(v); });
 
         socket.on('alliance_selection', (v) => {
             if (v && v.show) { asPrev = null; showScreen('alliances'); }

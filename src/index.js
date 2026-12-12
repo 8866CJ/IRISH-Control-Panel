@@ -5,6 +5,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import * as game from './game.js';
 import { selection } from './alliance.js';
+import { bracket, isPlayoffType, FINISHED } from './playoffs.js';
 
 export default {
   // Only /api/*, /ws and /demo/* reach this (see assets.run_worker_first in wrangler.jsonc).
@@ -153,6 +154,7 @@ export class Field extends DurableObject {
     const m = await this.getMatch(matchId);
     if (!m) return;
     const countsForRanking = (m.match_type || '').toLowerCase() === 'qualification';
+    const surrogates = String(m.surrogates || '').split(',').map(Number);
     const stmts = [];
     for (const a of ['red', 'blue']) {
       const [auto, fuel, , rp] = game.rankingPoints(m, a);
@@ -160,13 +162,56 @@ export class Field extends DurableObject {
       const delta = total - (m[`${a}_rp`] || 0);
       stmts.push(this.q(`UPDATE match SET ${a}_auto_rp = ?, ${a}_fuel_rp = ?, ${a}_rp = ? WHERE id = ?`, +auto, +fuel, total, matchId));
       if (delta) {
-        for (const id of [m[`${a}_team1_id`], m[`${a}_team2_id`]]) {
-          if (id) stmts.push(this.q('INSERT INTO team_ranking (team_id, ranking_points) VALUES (?, ?) ON CONFLICT(team_id) DO UPDATE SET ranking_points = ranking_points + excluded.ranking_points', id, delta));
+        for (const k of [1, 2]) {
+          const id = m[`${a}_team${k}_id`];
+          if (id && !surrogates.includes(m[`${a}_team${k}_number`])) stmts.push(this.q('INSERT INTO team_ranking (team_id, ranking_points) VALUES (?, ?) ON CONFLICT(team_id) DO UPDATE SET ranking_points = ranking_points + excluded.ranking_points', id, delta));
         }
       }
     }
     await this.db.batch(stmts);
     await this.updateRankings();
+    await this.reconcilePlayoffs(); // a finished playoff match may decide a series or need the next game
+  }
+
+  // ---------- playoffs ----------
+
+  /** The bracket as the FTA and display see it (null if playoffs were never generated). */
+  async playoffView() {
+    const p = await this.ctx.storage.get('playoffs');
+    if (!p) return null;
+    const rows = (await this.all(`${MATCH_SELECT} ORDER BY m.id`)).filter((r) => isPlayoffType(r.match_type));
+    return { ...bracket(p.alliances.length, p.winsNeeded, rows), alliances: p.alliances, winsNeeded: p.winsNeeded };
+  }
+
+  /**
+   * Make the playoff matches in the database match the bracket: create the next game of
+   * every series that needs one, fix the teams of games not started yet, and drop
+   * not-started games a series no longer needs (a score was changed after the fact).
+   */
+  async reconcilePlayoffs() {
+    const p = await this.ctx.storage.get('playoffs');
+    if (!p) return;
+    const rows = (await this.all(`${MATCH_SELECT} ORDER BY m.id`)).filter((r) => isPlayoffType(r.match_type));
+    const b = bracket(p.alliances.length, p.winsNeeded, rows);
+    for (const s of b.rounds.flat()) {
+      const open = rows.filter((r) => r.match_type === s.id && !FINISHED.includes(r.status));
+      const playing = s.red != null && s.blue != null && s.winner == null && !s.bye;
+      if (!playing) {
+        for (const r of open.filter((x) => x.status === 'scheduled')) await this.run('DELETE FROM match WHERE id = ?', r.id);
+        continue;
+      }
+      const ids = [];
+      for (const t of [...p.alliances[s.red - 1], ...p.alliances[s.blue - 1]]) ids.push(await this.teamId(t));
+      if (s.next) {
+        await this.run('INSERT INTO match (match_number, match_type, red_team1_id, red_team2_id, blue_team1_id, blue_team2_id) VALUES (?, ?, ?, ?, ?, ?)', s.next.game, s.id, ...ids);
+      }
+      for (const r of open.filter((x) => x.status === 'scheduled')) {
+        if ([r.red_team1_id, r.red_team2_id, r.blue_team1_id, r.blue_team2_id].join() !== ids.join()) {
+          await this.run('UPDATE match SET red_team1_id = ?, red_team2_id = ?, blue_team1_id = ?, blue_team2_id = ? WHERE id = ?', ...ids, r.id);
+        }
+      }
+    }
+    this.broadcast('playoffs', await this.playoffView());
   }
 
   /** Recalculate rank positions, keeping the previous rank for the arrows. */
@@ -290,6 +335,7 @@ export class Field extends DurableObject {
       const id = Number(m[1]);
       if (!(await this.getMatch(id))) return json({ error: 'Match not found' }, 404);
       await this.db.batch([this.q('DELETE FROM match_event WHERE match_id = ?', id), this.q('DELETE FROM match WHERE id = ?', id)]);
+      await this.reconcilePlayoffs();
       return json({ success: true, message: `Match ${id} deleted` });
     }
 
@@ -348,6 +394,7 @@ export class Field extends DurableObject {
 
     if (path === '/api/admin/matches/all' && method === 'DELETE') {
       await this.db.batch([this.q('DELETE FROM match_event'), this.q('DELETE FROM match')]);
+      await this.reconcilePlayoffs();
       return json({ success: true, message: 'All matches and events deleted' });
     }
 
@@ -365,6 +412,7 @@ export class Field extends DurableObject {
         }
       }
       if (sets.length) await this.run(`UPDATE match SET ${sets.join(', ')} WHERE id = ?`, ...args, id);
+      await this.reconcilePlayoffs();
       return json({ success: true, message: 'Match updated successfully', match_id: id });
     }
 
@@ -443,6 +491,7 @@ export class Field extends DurableObject {
     if (screen?.name || screen?.review) {
       const out = { screen: screen.name, review: Boolean(screen.review), review_match_id: screen.review ? screen.reviewMatchId ?? null : null, data: screen.prematch || null, timer: null };
       if (screen.name === 'alliances') out.data = await this.allianceView();
+      if (screen.name === 'bracket') out.data = await this.playoffView();
       const sm = screen.name === 'live' || screen.name === 'postmatch' ? await this.getMatch(screen.matchId) : null;
       if (sm) {
         out.data = this.matchDict(sm);
@@ -455,6 +504,8 @@ export class Field extends DurableObject {
     }
     const av = await this.allianceView();
     if (av) this.send(ws, 'alliance_selection', av);
+    const pv = await this.playoffView();
+    if (pv) this.send(ws, 'playoffs', pv);
     const m = s.running ? await this.getMatch(s.matchId) : null;
     if (!m) return;
     this.send(ws, 'match_started', { ...this.matchDict(m), status: 'in_progress' });
@@ -584,7 +635,7 @@ const HANDLERS = {
   async fta_ready_display(data = {}) {
     // The FTA page sends this every time it loads; don't yank a running match or alliance selection off the display.
     if ((await this.state()).running) return;
-    if (data.on_load && (await this.ctx.storage.get('screen'))?.name === 'alliances') return;
+    if (data.on_load && ['alliances', 'bracket'].includes((await this.ctx.storage.get('screen'))?.name)) return;
     await this.setScreen({ name: 'ready', review: false });
     this.broadcast('show_ready_for_match');
   },
@@ -769,5 +820,64 @@ const HANDLERS = {
     const a = await this.ctx.storage.get('alliances');
     if (!a) return;
     await this.allianceUpdate(a.pending ? { pending: null } : { log: a.log.slice(0, -1), turnAt: Date.now() });
+  },
+
+  // ----- qualification schedule -----
+
+  /**
+   * Save a qualification schedule built on the FTA page (public/static/js/schedule.js).
+   * Replaces qualification matches not played yet; refuses once any has been played.
+   */
+  async fta_save_schedule(data, ws) {
+    const fail = (message) => this.send(ws, 'schedule_error', { message });
+    const list = Array.isArray(data.matches) ? data.matches : [];
+    const known = new Set((await this.all('SELECT number FROM team')).map((r) => r.number));
+    if (!list.length || list.length > 500) return fail('The schedule is empty or too long.');
+    for (const m of list) {
+      const all = [...(m.red || []), ...(m.blue || [])].map(toInt);
+      if (all.length !== 4 || new Set(all).size !== 4 || !all.every((t) => known.has(t))) return fail('Every match needs 4 different teams from the team list.');
+    }
+    const quals = (await this.all('SELECT id, status, match_type FROM match')).filter((r) => String(r.match_type).toLowerCase() === 'qualification');
+    if (quals.some((r) => r.status !== 'scheduled')) return fail('Qualification matches have already been played. Delete them in Admin before making a new schedule.');
+    const stmts = quals.map((r) => this.q('DELETE FROM match WHERE id = ?', r.id));
+    const ids = new Map((await this.all('SELECT id, number FROM team')).map((r) => [r.number, r.id]));
+    list.forEach((m, i) => {
+      const t = [...m.red, ...m.blue].map((x) => ids.get(toInt(x)));
+      const sur = (m.surrogates || []).map(toInt).filter((x) => known.has(x)).join(',') || null;
+      stmts.push(this.q("INSERT INTO match (match_number, match_type, red_team1_id, red_team2_id, blue_team1_id, blue_team2_id, surrogates) VALUES (?, 'qualification', ?, ?, ?, ?, ?)", i + 1, ...t, sur));
+    });
+    await this.db.batch(stmts);
+    this.send(ws, 'schedule_saved', { matches: list.length });
+  },
+
+  // ----- playoffs -----
+
+  /** Build the bracket from the finished alliance selection and create the first games. */
+  async fta_generate_playoffs(data, ws) {
+    const fail = (message) => this.send(ws, 'playoffs_error', { message });
+    if (await this.ctx.storage.get('playoffs')) return fail('Playoffs already exist. Reset them first.');
+    const av = await this.allianceView();
+    if (!av || !av.done) return fail('Finish alliance selection first.');
+    const winsNeeded = toInt(data.wins_needed) === 1 ? 1 : 2;
+    await this.ctx.storage.put('playoffs', { alliances: av.alliances, winsNeeded });
+    await this.reconcilePlayoffs();
+    this.broadcast('playoffs', await this.playoffView());
+  },
+
+  /** Delete every playoff match (and its events) and forget the bracket. */
+  async fta_reset_playoffs() {
+    const ids = (await this.all('SELECT id, match_type FROM match')).filter((r) => isPlayoffType(r.match_type)).map((r) => r.id);
+    const stmts = ids.flatMap((id) => [this.q('DELETE FROM match_event WHERE match_id = ?', id), this.q('DELETE FROM match WHERE id = ?', id)]);
+    if (stmts.length) await this.db.batch(stmts);
+    await this.ctx.storage.delete('playoffs');
+    this.broadcast('playoffs', null);
+    if ((await this.ctx.storage.get('screen'))?.name === 'bracket') await HANDLERS.fta_ready_display.call(this);
+  },
+
+  async fta_show_bracket(data, ws) {
+    const pv = await this.playoffView();
+    if (!pv) return this.send(ws, 'playoffs_error', { message: 'No playoffs yet. Generate them first.' });
+    await this.setScreen({ name: 'bracket', review: false });
+    this.broadcast('show_bracket', pv);
   },
 };

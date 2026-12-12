@@ -615,3 +615,25 @@ body {
 .as-alliance.picking { border-color: #f5b800; }
 .as-force { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px; margin-bottom: 12px; border-radius: 8px; border: 1px dashed rgba(255,255,255,0.3); }
 .as-force select { padding: 8px; border-radius: 6px; background: #222; color: #fff; border: 1px solid #555; font-size: 1em; }
+
+/* Schedule + playoffs */
+.sched-summary { margin-bottom: 10px; color: #f5b800; font-weight: bold; }
+.sched-preview { max-height: 320px; overflow-y: auto; }
+.sched-preview table { width: 100%; border-collapse: collapse; }
+.sched-preview th, .sched-preview td { padding: 6px 10px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.08); }
+.sched-preview td.red { color: #ff7b7b; font-weight: bold; }
+.sched-preview td.blue { color: #7fb2ff; font-weight: bold; }
+.sched-preview sup, .surrogate { color: #f5b800; }
+.match-state { color: #999; font-weight: normal; }
+.po-bracket { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.po-champ { width: 100%; font-size: 1.3em; font-weight: bold; color: #f5b800; }
+.po-round { display: flex; flex-direction: column; gap: 10px; }
+.po-series { padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.06); min-width: 210px; }
+.po-name { font-size: 0.8em; color: #aaa; margin-bottom: 4px; }
+.po-side { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
+.po-side b { margin-left: auto; }
+.po-side.red { color: #ff7b7b; }
+.po-side.blue { color: #7fb2ff; }
+.po-side.won { font-weight: bold; text-decoration: underline; }
+.po-side.tbd { color: #777; }
+.po-side small { color: #ccc; }
