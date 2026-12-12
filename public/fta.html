@@ -11,7 +11,7 @@
 <script>
     document.addEventListener('DOMContentLoaded', () => {
         const socket = io();
-        socket.emit('fta_ready_display');
+        socket.emit('fta_ready_display', { on_load: true });
         console.log('FTA Control Panel loaded, sent fta_ready_display');
     });
 </script>
@@ -152,6 +152,7 @@
                 <div id="as-available" class="as-available"></div>
                 <div id="as-alliances" class="as-alliances"></div>
                 <button id="as-undo-btn" class="btn btn-warning">Undo</button>
+                <button id="as-stop-btn" class="btn btn-danger">Stop Selection</button>
             </div>
         </div>
     </div>
@@ -667,6 +668,7 @@
         }
 
         socket.on('alliance_selection', (v) => {
+            if (!v && allianceView) showToast('Alliance selection stopped', 'info');
             allianceView = v;
             renderAlliances();
             if (v && v.answer) showToast(`${v.answer.team} ${v.answer.accept ? 'accepted' : 'declined'}`, v.answer.accept ? 'success' : 'info');
@@ -686,6 +688,8 @@
         document.getElementById('as-decline-btn').addEventListener('click', () => socket.emit('as_respond', { accept: false }));
         document.getElementById('as-cancel-btn').addEventListener('click', () => socket.emit('as_cancel_invite'));
         document.getElementById('as-undo-btn').addEventListener('click', () => socket.emit('as_undo'));
+        document.getElementById('as-stop-btn').addEventListener('click', () =>
+            showConfirm('Stop alliance selection? Picks so far are cleared and the display goes back to the match screen.', () => socket.emit('as_stop')));
 
         validateMatchData();
     </script>

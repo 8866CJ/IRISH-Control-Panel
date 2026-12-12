@@ -581,9 +581,10 @@ const HANDLERS = {
     this.send(ws, 'match_data_saved', { match_id: id });
   },
 
-  async fta_ready_display() {
-    // The FTA page sends this every time it loads; don't yank a running match off the display.
+  async fta_ready_display(data = {}) {
+    // The FTA page sends this every time it loads; don't yank a running match or alliance selection off the display.
     if ((await this.state()).running) return;
+    if (data.on_load && (await this.ctx.storage.get('screen'))?.name === 'alliances') return;
     await this.setScreen({ name: 'ready', review: false });
     this.broadcast('show_ready_for_match');
   },
@@ -716,8 +717,8 @@ const HANDLERS = {
     this.broadcast('alliance_selection', await this.allianceView({ show: true }));
   },
 
-  async as_show() {
-    if (!(await this.allianceView())) return;
+  async as_show(data, ws) {
+    if (!(await this.allianceView())) return this.send(ws, 'alliance_error', { message: 'No alliance selection running. Press Start Alliance Selection first.' });
     await this.setScreen({ name: 'alliances', review: false });
     this.broadcast('alliance_selection', await this.allianceView({ show: true }));
   },
@@ -740,6 +741,13 @@ const HANDLERS = {
 
   async as_cancel_invite() {
     await this.allianceUpdate({ pending: null });
+  },
+
+  /** End selection early: forget it and put the display back on its ready screen. */
+  async as_stop() {
+    await this.ctx.storage.delete('alliances');
+    this.broadcast('alliance_selection', null);
+    await HANDLERS.fta_ready_display.call(this);
   },
 
   async as_undo() {
