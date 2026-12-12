@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { matchState, creditFuel, score, rankingPoints, MATCH_LENGTH, COUNT_TYPES, headRefCount } from '../src/game.js';
+import * as game from '../src/game.js';
 
 test('timing and shift table', () => {
   assert.deepEqual(matchState(0), ['AUTO', 20, 'red']);
@@ -43,4 +44,16 @@ test('head ref counts are clamped per type', () => {
   assert.equal(headRefCount('connection', 4), 1);
   assert.equal(headRefCount('teleop_fuel', 1), null); // FUEL stays with the scorers
   assert.equal(headRefCount('park', 'abc'), null);
+});
+
+test('rankingTotals rebuilds RP from ended qual matches only', () => {
+  const base = { red_auto_fuel: 0, red_teleop_fuel: 0, red_leave: 0, blue_auto_fuel: 0, blue_teleop_fuel: 0, blue_leave: 0, connection: 0 };
+  const m = (o) => ({ ...base, match_type: 'qualification', status: 'completed', red_team1_id: 1, red_team2_id: 2, blue_team1_id: 3, blue_team2_id: 4, red_team1_number: 11, red_team2_number: 22, blue_team1_number: 33, blue_team2_number: 44, ...o });
+  const totals = game.rankingTotals([
+    m({ red_score: 5, blue_score: 23 }),                                  // blue wins: 3 each
+    m({ red_score: 7, blue_score: 7, surrogates: '11' }),                 // tie, team 11 is a surrogate
+    m({ red_score: 9, blue_score: 0, status: 'in_progress' }),            // not ended: ignored
+    m({ red_score: 9, blue_score: 0, match_type: 'playoff' }),            // playoffs: ignored
+  ]);
+  assert.deepEqual(Object.fromEntries(totals), { 1: 0, 2: 1, 3: 4, 4: 4 });
 });

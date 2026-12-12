@@ -477,6 +477,14 @@ async function resetAllRankings() {
 }
 
 // MATCH EVENTS FUNCTIONS
+// Fouls are logged under the alliance that fouled, but the points go to the other alliance.
+function pointsLabel(event) {
+    if (event.event_type === 'minor_foul' || event.event_type === 'major_foul') {
+        return `${event.points} to ${event.alliance === 'red' ? 'blue' : 'red'}`;
+    }
+    return event.event_type === 'connection' ? 'RP only' : event.points;
+}
+
 async function loadMatchEvents() {
     const filterMatchId = document.getElementById('event-filter-match').value;
     
@@ -502,10 +510,10 @@ async function loadMatchEvents() {
             const timestamp = event.timestamp ? new Date(event.timestamp).toLocaleString() : 'N/A';
             row.innerHTML = `
                 <td>${event.id}</td>
-                <td>${event.match_id}</td>
-                <td><span class="badge badge-${event.alliance === 'red' ? 'red' : 'blue'}">${event.alliance}</span></td>
+                <td>${event.match_number ?? '?'} <small>(id ${event.match_id})</small></td>
+                <td>${event.alliance ? `<span class="badge badge-${event.alliance === 'red' ? 'red' : 'blue'}">${event.alliance}</span>` : 'both'}</td>
                 <td>${event.event_type}</td>
-                <td>${event.points}</td>
+                <td>${pointsLabel(event)}</td>
                 <td></td>
                 <td>${timestamp}</td>
                 <td class="action-buttons">

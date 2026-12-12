@@ -85,3 +85,30 @@ export function rankingPoints(m, alliance) {
   const result = mine > theirs ? WIN_RP : mine === theirs ? TIE_RP : 0;
   return [auto, fuel, conn, result + auto + fuel + conn];
 }
+
+export const ENDED = ['completed', 'finalized'];
+export const isQual = (m) => String(m.match_type || '').toLowerCase() === 'qualification';
+
+/**
+ * Ranking points every team earned, rebuilt from scratch from the match rows (team_id -> RP).
+ * Only ended qualification matches count, and a surrogate appearance earns nothing.
+ * Rebuilding (instead of adding a change each time) means a deleted or edited match
+ * can't leave old RP behind in the rankings.
+ */
+export function rankingTotals(matches) {
+  const totals = new Map();
+  for (const m of matches) {
+    if (!ENDED.includes(m.status) || !isQual(m)) continue;
+    const surrogates = String(m.surrogates || '').split(',').map(Number);
+    for (const a of ['red', 'blue']) {
+      const rp = rankingPoints(m, a)[3];
+      for (const k of [1, 2]) {
+        const id = m[`${a}_team${k}_id`];
+        if (!id) continue;
+        if (!totals.has(id)) totals.set(id, 0);
+        if (!surrogates.includes(m[`${a}_team${k}_number`])) totals.set(id, totals.get(id) + rp);
+      }
+    }
+  }
+  return totals;
+}

@@ -134,28 +134,39 @@ export class Field extends DurableObject {
     await this.run(`UPDATE match SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...cols.map((c) => m[c]), matchId);
   }
 
-  /** Set RP flags and update team rankings. Safe to call repeatedly: only the change since the last call is added. */
-  async calculateRps(matchId) {
-    const m = await this.getMatch(matchId);
-    if (!m) return;
-    const countsForRanking = (m.match_type || '').toLowerCase() === 'qualification';
-    const surrogates = String(m.surrogates || '').split(',').map(Number);
+  /** A match's score changed: refresh RP flags and rankings, then the bracket. Safe to call any number of times. */
+  async calculateRps() {
+    await this.rebuildRankings();
+    await this.reconcilePlayoffs(); // a finished playoff match may decide a series or need the next game
+  }
+
+  /**
+   * Rebuild every match's RP flags and every team's ranking points from the match table.
+   * Each team's total is what its ended qual matches earned plus rp_adjust (set from the admin page).
+   */
+  async rebuildRankings() {
+    const matches = await this.all(MATCH_SELECT);
     const stmts = [];
-    for (const a of ['red', 'blue']) {
-      const [auto, fuel, , rp] = game.rankingPoints(m, a);
-      const total = countsForRanking ? rp : 0;
-      const delta = total - (m[`${a}_rp`] || 0);
-      stmts.push(this.q(`UPDATE match SET ${a}_auto_rp = ?, ${a}_fuel_rp = ?, ${a}_rp = ? WHERE id = ?`, +auto, +fuel, total, matchId));
-      if (delta) {
-        for (const k of [1, 2]) {
-          const id = m[`${a}_team${k}_id`];
-          if (id && !surrogates.includes(m[`${a}_team${k}_number`])) stmts.push(this.q('INSERT INTO team_ranking (team_id, ranking_points) VALUES (?, ?) ON CONFLICT(team_id) DO UPDATE SET ranking_points = ranking_points + excluded.ranking_points', id, delta));
+    for (const m of matches) {
+      const ended = game.ENDED.includes(m.status) && game.isQual(m);
+      for (const a of ['red', 'blue']) {
+        const [auto, fuel, , rp] = ended ? game.rankingPoints(m, a) : [false, false, false, 0];
+        if (m[`${a}_auto_rp`] !== +auto || m[`${a}_fuel_rp`] !== +fuel || m[`${a}_rp`] !== rp) {
+          stmts.push(this.q(`UPDATE match SET ${a}_auto_rp = ?, ${a}_fuel_rp = ?, ${a}_rp = ? WHERE id = ?`, +auto, +fuel, rp, m.id));
         }
       }
     }
-    await this.db.batch(stmts);
+    const totals = game.rankingTotals(matches);
+    for (const id of totals.keys()) stmts.push(this.q('INSERT INTO team_ranking (team_id, ranking_points) VALUES (?, 0) ON CONFLICT(team_id) DO NOTHING', id));
+    for (const r of await this.all('SELECT team_id, rp_adjust FROM team_ranking')) totals.has(r.team_id) || totals.set(r.team_id, 0);
+    for (const [id, rp] of totals) stmts.push(this.q('UPDATE team_ranking SET ranking_points = ? + rp_adjust WHERE team_id = ?', rp, id));
+    if (stmts.length) await this.db.batch(stmts);
     await this.updateRankings();
-    await this.reconcilePlayoffs(); // a finished playoff match may decide a series or need the next game
+  }
+
+  /** RP a team has from matches alone (no admin adjustment). */
+  async earnedRp(teamId) {
+    return game.rankingTotals(await this.all(MATCH_SELECT)).get(teamId) || 0;
   }
 
   // ---------- playoffs ----------
@@ -221,8 +232,8 @@ export class Field extends DurableObject {
       await this.db.batch(['match_event', 'match', 'team_ranking', 'team'].map((t) => this.q(`DELETE FROM ${t}`)));
       await this.db.batch(DEMO_TEAMS.map((n) => this.q('INSERT INTO team (number, name) VALUES (?, ?)', n, `Demo Team ${n}`)));
       // A few made-up RP so the rankings page isn't empty
-      await this.run('INSERT INTO team_ranking (team_id, ranking_points) SELECT id, ABS(RANDOM()) % 12 FROM team');
-      await this.updateRankings();
+      await this.run('INSERT INTO team_ranking (team_id, ranking_points, rp_adjust) SELECT id, 0, ABS(RANDOM()) % 12 FROM team');
+      await this.rebuildRankings();
       this.broadcast('show_ready_for_match');
       return json({ success: true, teams: DEMO_TEAMS });
     }
@@ -272,6 +283,17 @@ export class Field extends DurableObject {
 
   // ---------- HTTP ----------
 
+  /**
+   * Run one change at a time. Every D1 call lets another message run in the middle, so two
+   * quick taps (or two head ref edits) could both read the same old count and both write.
+   * Queueing messages, API calls and clock ticks keeps each read-then-write in order.
+   */
+  serial(fn) {
+    const run = (this.queue || Promise.resolve()).then(() => fn());
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === '/ws') {
@@ -281,7 +303,7 @@ export class Field extends DurableObject {
       return new Response(null, { status: 101, webSocket: client });
     }
     try {
-      return await this.api(request, url);
+      return await this.serial(() => this.api(request, url));
     } catch (err) {
       console.error(err);
       return json({ error: 'Server error' }, 500);
@@ -318,7 +340,7 @@ export class Field extends DurableObject {
       const id = Number(m[1]);
       if (!(await this.getMatch(id))) return json({ error: 'Match not found' }, 404);
       await this.db.batch([this.q('DELETE FROM match_event WHERE match_id = ?', id), this.q('DELETE FROM match WHERE id = ?', id)]);
-      await this.reconcilePlayoffs();
+      await this.calculateRps(); // take the deleted match's RP back out of the rankings
       return json({ success: true, message: `Match ${id} deleted` });
     }
 
@@ -377,7 +399,7 @@ export class Field extends DurableObject {
 
     if (path === '/api/admin/matches/all' && method === 'DELETE') {
       await this.db.batch([this.q('DELETE FROM match_event'), this.q('DELETE FROM match')]);
-      await this.reconcilePlayoffs();
+      await this.calculateRps();
       return json({ success: true, message: 'All matches and events deleted' });
     }
 
@@ -395,7 +417,7 @@ export class Field extends DurableObject {
         }
       }
       if (sets.length) await this.run(`UPDATE match SET ${sets.join(', ')} WHERE id = ?`, ...args, id);
-      await this.reconcilePlayoffs();
+      await this.calculateRps(); // new scores, teams or status change who earned what
       return json({ success: true, message: 'Match updated successfully', match_id: id });
     }
 
@@ -406,22 +428,25 @@ export class Field extends DurableObject {
       if (!(await this.first('SELECT id FROM team_ranking WHERE team_id = ?', team.id))) return json({ error: 'Ranking not found' }, 404);
       const rp = Number(body.ranking_points);
       if (!Number.isFinite(rp)) return json({ error: 'ranking_points is required' }, 400);
-      await this.run('UPDATE team_ranking SET ranking_points = ? WHERE team_id = ?', rp, team.id);
-      await this.updateRankings();
+      // Store the difference from what matches earned, so the edit survives later rebuilds.
+      await this.run('UPDATE team_ranking SET rp_adjust = ? WHERE team_id = ?', rp - (await this.earnedRp(team.id)), team.id);
+      await this.rebuildRankings();
       return json({ success: true, message: 'Ranking updated successfully', team_number: String(number), ranking_points: rp });
     }
 
     if (path === '/api/admin/rankings/reset' && method === 'POST') {
-      await this.run('UPDATE team_ranking SET ranking_points = 0, previous_rank = 0, current_rank = 0');
-      await this.updateRankings();
+      // Back to 0 from here on: cancel out what matches have earned so far.
+      const earned = game.rankingTotals(await this.all(MATCH_SELECT));
+      await this.db.batch((await this.all('SELECT team_id FROM team_ranking')).map((r) => this.q('UPDATE team_ranking SET rp_adjust = ?, previous_rank = 0, current_rank = 0 WHERE team_id = ?', -(earned.get(r.team_id) || 0), r.team_id)));
+      await this.rebuildRankings();
       return json({ success: true, message: 'All rankings reset to 0' });
     }
 
     if (path === '/api/admin/events' && method === 'GET') {
       const matchId = toInt(url.searchParams.get('match_id'));
       const rows = matchId
-        ? await this.all('SELECT id, match_id, alliance, event_type, points, timestamp, ref FROM match_event WHERE match_id = ? ORDER BY timestamp DESC, id DESC', matchId)
-        : await this.all('SELECT id, match_id, alliance, event_type, points, timestamp, ref FROM match_event ORDER BY timestamp DESC, id DESC');
+        ? await this.all('SELECT e.id, e.match_id, m.match_number, e.alliance, e.event_type, e.points, e.timestamp, e.ref FROM match_event e LEFT JOIN match m ON m.id = e.match_id WHERE e.match_id = ? ORDER BY e.timestamp DESC, e.id DESC', matchId)
+        : await this.all('SELECT e.id, e.match_id, m.match_number, e.alliance, e.event_type, e.points, e.timestamp, e.ref FROM match_event e LEFT JOIN match m ON m.id = e.match_id ORDER BY e.timestamp DESC, e.id DESC');
       return json(rows);
     }
 
@@ -430,6 +455,7 @@ export class Field extends DurableObject {
       if (!ev) return json({ error: 'Event not found' }, 404);
       await this.run('DELETE FROM match_event WHERE id = ?', ev.id);
       await this.recount(ev.match_id); // keep the score in sync with the event log
+      await this.calculateRps();
       return json({ success: true, message: 'Event deleted successfully' });
     }
 
@@ -451,7 +477,7 @@ export class Field extends DurableObject {
     const handler = HANDLERS[event];
     if (!handler) return;
     try {
-      await handler.call(this, data, ws);
+      await this.serial(() => handler.call(this, data, ws));
     } catch (err) {
       console.error(event, err);
     }
@@ -494,6 +520,10 @@ export class Field extends DurableObject {
   // ---------- match clock (1s alarms) ----------
 
   async alarm() {
+    return this.serial(() => this.alarmTick());
+  }
+
+  async alarmTick() {
     const s = await this.state();
     if (s.clearEndgame) {
       s.clearEndgame = false;
@@ -574,6 +604,8 @@ const HANDLERS = {
 
     const { meta } = await this.run('INSERT INTO match_event (match_id, event_type, alliance, points, details, ref) VALUES (?, ?, ?, ?, ?, ?)', m.id, type, alliance, points, details, cleanRef(data.ref));
     await this.recount(m.id);
+    // A tap after the match ended (a late PARK) changes the result, so the RP have to follow.
+    if (m.status === 'completed' || m.status === 'finalized') await this.calculateRps();
     if (ws) this.send(ws, 'event_recorded', { event_id: meta.last_row_id }); // sender only, powers its Undo button
     this.broadcast('score_updated', this.matchDict(await this.getMatch(m.id)));
   },
@@ -676,6 +708,8 @@ const HANDLERS = {
     await this.run("UPDATE match SET match_type = ?, status = 'in_progress', start_time = ?, end_time = NULL, match_time_remaining = ?, is_endgame = ? WHERE id = ?",
       data.match_type || 'Qualification', now(), remaining, +(period === 'END GAME'), id);
     await this.recount(id);
+    // Replaying a match that already ended: its old RP come out of the rankings until it ends again.
+    if (existing && game.ENDED.includes(existing.status)) await this.calculateRps();
 
     // Starting over a running match: stop the old one instead of leaving it stuck in_progress.
     const prev = await this.state();
