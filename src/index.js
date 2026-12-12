@@ -107,6 +107,25 @@ export class Field extends DurableObject {
     };
   }
 
+  /**
+   * The FTA keeps the last match loaded after it ends. Typing the next match over it must not
+   * reuse that row, or Start wipes the played match's events and its RP leave the rankings.
+   * Returns the existing match only when it hasn't been played yet, or when it's the same match
+   * (same number, type and teams) being replayed on purpose. Otherwise null: make a new one.
+   */
+  async reusableMatch(data) {
+    const id = toInt(data.match_id);
+    const m = id ? await this.getMatch(id) : null;
+    if (!m) return null;
+    if (m.status === 'scheduled' || m.status === 'in_progress') return m;
+    const number = toInt(data.match_number);
+    const type = String(data.match_type || m.match_type || '').toLowerCase();
+    const sameNumber = number == null || number === m.match_number;
+    const sameType = type === String(m.match_type || '').toLowerCase();
+    const sameTeams = TEAM_KEYS.every((k) => toInt(data[k]) == null || toInt(data[k]) === m[`${k}_number`]);
+    return sameNumber && sameType && sameTeams ? m : null;
+  }
+
   async nextMatchNumber() {
     const r = await this.first('SELECT MAX(match_number) AS n FROM match');
     return (r?.n || 0) + 1;
@@ -687,8 +706,8 @@ const HANDLERS = {
   async fta_save_match(data, ws) {
     const matchType = data.match_type || 'Qualification';
     const matchNumber = toInt(data.match_number) || (await this.nextMatchNumber());
-    let id = toInt(data.match_id);
-    if (!id || !(await this.getMatch(id))) {
+    let id = (await this.reusableMatch(data))?.id;
+    if (!id) {
       ({ meta: { last_row_id: id } } = await this.run('INSERT INTO match (match_number, match_type) VALUES (?, ?)', matchNumber, matchType));
     }
     const teams = [];
@@ -720,8 +739,8 @@ const HANDLERS = {
 
   async fta_start_match(data) {
     const quickStart = Boolean(data.quick_start); // jump to the last 15s of TELEOP
-    let id = toInt(data.match_id);
-    const existing = id ? await this.getMatch(id) : null;
+    const existing = await this.reusableMatch(data);
+    let id = existing?.id;
     if (!existing) {
       const number = toInt(data.match_number) || (await this.nextMatchNumber());
       ({ meta: { last_row_id: id } } = await this.run('INSERT INTO match (match_number) VALUES (?)', number));
